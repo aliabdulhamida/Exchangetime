@@ -1,6 +1,7 @@
 'use client';
 
 import { AlertTriangle, Calendar, Play, Settings } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
 import {
   Area,
@@ -14,22 +15,32 @@ import {
   YAxis,
 } from 'recharts';
 
+import BacktestRunComparison from '@/components/exchangetime/backtest-run-comparison';
+import BacktestScenarios from '@/components/exchangetime/backtest-scenarios';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ChartContainer } from '@/components/ui/chart';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { isPriceSymbol } from '@/lib/asset-directory';
 import { runBacktestCalculation, computeXirrPercent } from '@/lib/backtest';
 import { backtestExportRows, type BacktestExportContext } from '@/lib/backtest-export';
+import { formatCompactCurrencyAxis } from '@/lib/backtest-format';
+import {
+  backtestCurrencies,
+  backtestQuotePeriod,
+  isBacktestCurrency,
+  maxBacktestTickers,
+  readBacktestPreset,
+  type BacktestPreset,
+  type BacktestQuotePeriod,
+} from '@/lib/backtest-preset';
+import type { BacktestRun } from '@/lib/backtest-run-comparison';
+import type { BacktestScenario } from '@/lib/backtest-scenarios';
 import { downloadCsv } from '@/lib/csv-export';
 import { portfolioReturnIndex, portfolioRisk } from '@/lib/portfolio-risk';
 
-interface BacktestResult {
-  initialValue: number;
-  finalValue: number;
-  totalReturn: number;
-  annualizedReturn: number | null;
-  maxDrawdown: number | null;
+interface BacktestResult extends BacktestRun {
   sharpeRatio: number | null;
   dividendsReinvested: number;
   totalShares: number;
@@ -60,9 +71,6 @@ function getTodayIsoLocalDate(): string {
   const offsetMs = now.getTimezoneOffset() * 60_000;
   return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
 }
-
-const TICKER_PATTERN = /^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$/;
-const MAX_TICKERS = 25;
 
 type ParsedTickerInput = {
   validTickers: string[];
@@ -95,7 +103,7 @@ function analyzeTickerInput(input: string): ParsedTickerInput {
   const invalidTickers: string[] = [];
 
   for (const token of splitTickerTokens(input)) {
-    if (!TICKER_PATTERN.test(token)) {
+    if (!isPriceSymbol(token)) {
       if (invalidSeen.has(token)) continue;
       invalidSeen.add(token);
       invalidTickers.push(token);
@@ -164,11 +172,6 @@ function aggregateDividendHistories(histories: DividendHistoryPoint[][]): Divide
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-function dateToUnix(date: string) {
-  return Math.floor(new Date(date).getTime() / 1000);
-}
-
-
 function formatPercent(value: number | null, digits = 2) {
   if (value===null || !Number.isFinite(value)) return '-';
   return `${value.toFixed(digits)}%`;
@@ -195,10 +198,8 @@ function formatFullDate(value: string) {
   return date.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
 
-async function fetchStockData(stockSymbol: string, startDate: string, endDate: string) {
+async function fetchStockData(stockSymbol: string, { period1, period2 }: BacktestQuotePeriod) {
   try {
-    const period1 = dateToUnix(startDate);
-    const period2 = dateToUnix(endDate);
     const url = `/api/quote?symbol=${encodeURIComponent(stockSymbol)}&chart=1&period1=${period1}&period2=${period2}&interval=1d`;
     const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error('Network response was not ok');
@@ -222,11 +223,9 @@ async function fetchStockData(stockSymbol: string, startDate: string, endDate: s
   }
 }
 
-async function fetchDividendData(stockSymbol: string, startDate: string, endDate: string) {
+async function fetchDividendData(stockSymbol: string, { period1, period2 }: BacktestQuotePeriod) {
   try {
-    const startUnix = dateToUnix(startDate);
-    const endUnix = dateToUnix(endDate);
-    const url = `/api/quote?symbol=${encodeURIComponent(stockSymbol)}&chart=1&period1=${startUnix}&period2=${endUnix}&interval=1d&events=div`;
+    const url = `/api/quote?symbol=${encodeURIComponent(stockSymbol)}&chart=1&period1=${period1}&period2=${period2}&interval=1d&events=div`;
     const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error('Network response was not ok');
 
@@ -248,23 +247,29 @@ async function fetchDividendData(stockSymbol: string, startDate: string, endDate
 }
 
 export default function BacktestTool() {
-  const [currency,setCurrency]=useState('USD');
+  const preset = readBacktestPreset(useSearchParams());
+  return <Backtest key={JSON.stringify(preset)} preset={preset} />;
+}
+
+function Backtest({ preset }: { preset: BacktestPreset }) {
+  const [currency, setCurrency] = useState(preset.currency ?? 'USD');
   const [coverage,setCoverage]=useState<string[]>([]);
   const formatCurrency = useCallback((value:number,digits=2) => {
     return Number.isFinite(value)?value.toLocaleString(undefined,{style:'currency',currency,minimumFractionDigits:digits,maximumFractionDigits:digits}):'—';
   }, [currency]);
-  const [symbolsInput, setSymbolsInput] = useState('SPY');
+  const [symbolsInput, setSymbolsInput] = useState(preset.symbols.join(', ') || 'SPY');
   const [weightsInput, setWeightsInput] = useState('');
   const [initialAmount, setInitialAmount] = useState('10000');
   const [monthlyAmount, setMonthlyAmount] = useState('0');
-  const [startDate, setStartDate] = useState('2020-01-01');
-  const [endDate, setEndDate] = useState(() => getTodayIsoLocalDate());
+  const [startDate, setStartDate] = useState(preset.dates?.start ?? '2020-01-01');
+  const [endDate, setEndDate] = useState(() => preset.dates?.end ?? getTodayIsoLocalDate());
   const [transactionFeePct,setTransactionFeePct]=useState('0');
   const [slippagePct,setSlippagePct]=useState('0');
   const [dividendTaxPct,setDividendTaxPct]=useState('0');
   const [reinvestDividends, setReinvestDividends] = useState(true);
   const [activeSymbols, setActiveSymbols] = useState<string[]>([]);
   const [result, setResult] = useState<BacktestResult | null>(null);
+  const [baseline, setBaseline] = useState<BacktestRun | null>(null);
   const [runContext, setRunContext] = useState<BacktestExportContext | null>(null);
   const [historyLimit, setHistoryLimit] = useState(50);
   const [portfolioHistory, setPortfolioHistory] = useState<PortfolioPoint[] | null>(null);
@@ -275,7 +280,7 @@ export default function BacktestTool() {
   const parsedSymbols = tickerInputAnalysis.validTickers;
   const invalidSymbols = tickerInputAnalysis.invalidTickers;
   const normalizedSymbolsInput = parsedSymbols.join(', ');
-  const hasSymbolsOverLimit = parsedSymbols.length > MAX_TICKERS;
+  const hasSymbolsOverLimit = parsedSymbols.length > maxBacktestTickers;
   const hasCustomWeights = weightsInput.trim().length > 0;
   const weightInputAnalysis = useMemo(() => analyzeWeightInput(weightsInput), [weightsInput]);
   const parsedWeights = weightInputAnalysis.values;
@@ -400,13 +405,13 @@ export default function BacktestTool() {
             <div className="rounded-md border border-border/80 bg-background/70 px-1.5 py-1">
               <span className="text-muted-foreground">Peak</span>
               <div className="mt-0.5 font-semibold tabular-nums text-foreground">
-                ${formatCompact(portfolioStats.high, 2)}
+                {formatCompactCurrencyAxis(portfolioStats.high, currency)}
               </div>
             </div>
             <div className="rounded-md border border-border/80 bg-background/70 px-1.5 py-1">
               <span className="text-muted-foreground">Last</span>
               <div className="mt-0.5 font-semibold tabular-nums text-foreground">
-                ${formatCompact(portfolioStats.last, 2)}
+                {formatCompactCurrencyAxis(portfolioStats.last, currency)}
               </div>
             </div>
           </div>
@@ -497,13 +502,13 @@ export default function BacktestTool() {
             <div className="min-w-[6.5rem] shrink-0 rounded-md border border-border/80 bg-background/70 px-1 py-0.5 sm:min-w-0 sm:px-1.5 sm:py-1">
               <span className="text-muted-foreground">Total</span>
               <div className="mt-0.5 font-semibold tabular-nums text-foreground">
-                ${formatCompact(dividendStats.total, 2)}
+                {formatCompactCurrencyAxis(dividendStats.total, currency)}
               </div>
             </div>
             <div className="min-w-[6.5rem] shrink-0 rounded-md border border-border/80 bg-background/70 px-1 py-0.5 sm:min-w-0 sm:px-1.5 sm:py-1">
               <span className="text-muted-foreground">Average</span>
               <div className="mt-0.5 font-semibold tabular-nums text-foreground">
-                ${formatCompact(dividendStats.avg, 2)}
+                {formatCompactCurrencyAxis(dividendStats.avg, currency)}
               </div>
             </div>
             <div className="min-w-[6.5rem] shrink-0 rounded-md border border-border/80 bg-background/70 px-1 py-0.5 sm:min-w-0 sm:px-1.5 sm:py-1">
@@ -515,7 +520,7 @@ export default function BacktestTool() {
             <div className="min-w-[6.5rem] shrink-0 rounded-md border border-border/80 bg-background/70 px-1 py-0.5 sm:min-w-0 sm:px-1.5 sm:py-1">
               <span className="text-muted-foreground">Peak</span>
               <div className="mt-0.5 font-semibold tabular-nums text-foreground">
-                ${formatCompact(dividendStats.peak, 2)}
+                {formatCompactCurrencyAxis(dividendStats.peak, currency)}
               </div>
             </div>
           </div>
@@ -572,68 +577,97 @@ export default function BacktestTool() {
     );
   };
 
-  async function runBacktest() {
-    setIsRunning(true);
+  function clearRun() {
     setError(null);
     setResult(null);
+    setRunContext(null);
     setPortfolioHistory(null);
     setDividendHistory(null);
     setActiveSymbols([]);
     setCoverage([]);
+  }
 
+  function readScenario(): BacktestScenario | string {
+    if (invalidSymbols.length) {
+      return `Invalid ticker format: ${invalidSymbols.slice(0, 4).join(', ')}${invalidSymbols.length > 4 ? ', ...' : ''}.`;
+    }
+    if (!parsedSymbols.length) return 'Please enter at least one ticker symbol.';
+    if (hasSymbolsOverLimit) return `Please limit the list to ${maxBacktestTickers} tickers.`;
+    if (!backtestQuotePeriod(startDate, endDate)) return 'Enter valid start and end dates in chronological order.';
+
+    if (useCustomWeights) {
+      if (invalidWeightTokens.length) {
+        return `Invalid weight value: ${invalidWeightTokens.slice(0, 4).join(', ')}${invalidWeightTokens.length > 4 ? ', ...' : ''}.`;
+      }
+      if (hasWeightCountMismatch) return `Please provide ${parsedSymbols.length} weight values (one per ticker).`;
+      if (!Number.isFinite(parsedWeightSum) || parsedWeightSum <= 0) return 'Total weight must be finite and greater than 0.';
+    }
+
+    const feePct = Number(transactionFeePct);
+    const slippagePctValue = Number(slippagePct);
+    const withholding = Number(dividendTaxPct);
+    if ([feePct, slippagePctValue, withholding].some((value) => !Number.isFinite(value) || value < 0 || value >= 100)) {
+      return 'Cost and dividend tax assumptions must be at least 0% and below 100%.';
+    }
+    const parsedInitial = Number(initialAmount);
+    const parsedMonthly = Number(monthlyAmount);
+    if ([parsedInitial, parsedMonthly].some((value) => !Number.isFinite(value) || value < 0)) {
+      return 'Initial capital and monthly deposits must be non-negative amounts.';
+    }
+    return {
+      symbols: parsedSymbols,
+      weights: useCustomWeights ? parsedWeights : [],
+      currency,
+      start: startDate,
+      end: endDate,
+      initialAmount: parsedInitial,
+      monthlyAmount: parsedMonthly,
+      feePct,
+      slippagePct: slippagePctValue,
+      dividendTaxPct: withholding,
+      reinvest: reinvestDividends,
+    };
+  }
+
+  function loadScenario(scenario: BacktestScenario) {
+    clearRun();
+    setSymbolsInput(scenario.symbols.join(', '));
+    setWeightsInput(scenario.weights.join(', '));
+    setCurrency(scenario.currency);
+    setStartDate(scenario.start);
+    setEndDate(scenario.end);
+    setInitialAmount(String(scenario.initialAmount));
+    setMonthlyAmount(String(scenario.monthlyAmount));
+    setTransactionFeePct(String(scenario.feePct));
+    setSlippagePct(String(scenario.slippagePct));
+    setDividendTaxPct(String(scenario.dividendTaxPct));
+    setReinvestDividends(scenario.reinvest);
+  }
+
+  async function runBacktest() {
+    if (isRunning) return;
+    const scenario = readScenario();
+    if (typeof scenario === 'string') {
+      setError(scenario);
+      return;
+    }
+    const quotePeriod = backtestQuotePeriod(scenario.start, scenario.end);
+    if (!quotePeriod) return;
+    const { symbols, weights } = scenario;
+    const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+    const allocationWeights = weights.length
+      ? weights.map((weight) => weight / weightSum)
+      : symbols.map(() => 1 / symbols.length);
+
+    clearRun();
+    setIsRunning(true);
     try {
-      const symbols = parsedSymbols;
-      if (invalidSymbols.length > 0) {
-        const invalidPreview = invalidSymbols.slice(0, 4).join(', ');
-        setError(
-          `Invalid ticker format: ${invalidPreview}${invalidSymbols.length > 4 ? ', ...' : ''}.`,
-        );
-        return;
-      }
-      if (symbols.length === 0) {
-        setError('Please enter at least one ticker symbol.');
-        return;
-      }
-      if (symbols.length > MAX_TICKERS) {
-        setError(`Please limit the list to ${MAX_TICKERS} tickers.`);
-        return;
-      }
-
-      const parsedInitial = Number.parseFloat(initialAmount);
-      const parsedMonthly = Number.parseFloat(monthlyAmount);
-      const normalizedInitial = Number.isFinite(parsedInitial) ? parsedInitial : 0;
-      const normalizedMonthly = Number.isFinite(parsedMonthly) ? parsedMonthly : 0;
-      let allocationWeights: number[] = [];
-      const useWeightsForRun = symbols.length > 1 && hasCustomWeights;
-      if (useWeightsForRun) {
-        if (invalidWeightTokens.length > 0) {
-          const invalidPreview = invalidWeightTokens.slice(0, 4).join(', ');
-          setError(
-            `Invalid weight value: ${invalidPreview}${invalidWeightTokens.length > 4 ? ', ...' : ''}.`,
-          );
-          return;
-        }
-        if (parsedWeights.length !== symbols.length) {
-          setError(`Please provide ${symbols.length} weight values (one per ticker).`);
-          return;
-        }
-        if (!Number.isFinite(parsedWeightSum) || parsedWeightSum <= 0) {
-          setError('Total weight must be greater than 0.');
-          return;
-        }
-        allocationWeights = parsedWeights.map((value) => value / parsedWeightSum);
-      } else {
-        allocationWeights = symbols.map(() => 1 / symbols.length);
-      }
-
-      const initialAllocations = allocationWeights.map((weight) => normalizedInitial * weight);
-      const monthlyAllocations = allocationWeights.map((weight) => normalizedMonthly * weight);
 
       const allData = await Promise.all(
         symbols.map(async (ticker) => {
           const [quoteHistory, dividendData] = await Promise.all([
-            fetchStockData(ticker, startDate, endDate),
-            fetchDividendData(ticker, startDate, endDate),
+            fetchStockData(ticker, quotePeriod),
+            fetchDividendData(ticker, quotePeriod),
           ]);
           return { ticker, stockData:'points' in quoteHistory?quoteHistory.points:quoteHistory, currency:'currency' in quoteHistory?quoteHistory.currency:undefined, dividendData };
         }),
@@ -646,9 +680,9 @@ export default function BacktestTool() {
         setError(`Error loading price data for: ${failedTickers.join(', ')}`);
         return;
       }
-      const incompatible=allData.filter(entry=>entry.currency!==currency);
+      const incompatible=allData.filter(entry=>entry.currency!==scenario.currency);
       if(incompatible.length) {
-        setError('Quote currency must match '+currency+'. '+incompatible.map(entry=>entry.ticker+': '+(entry.currency||'unknown')).join(', ')+'. Choose the matching currency or use assets quoted in the same currency.');
+        setError('Quote currency must match '+scenario.currency+'. '+incompatible.map(entry=>entry.ticker+': '+(entry.currency||'unknown')).join(', ')+'. Choose the matching currency or use assets quoted in the same currency.');
         return;
       }
       const failedDividends=allData.filter(entry=>!Array.isArray(entry.dividendData)).map(entry=>entry.ticker);
@@ -660,11 +694,16 @@ export default function BacktestTool() {
       const perTickerResults = allData.map((entry, index) => {
         const stockData = entry.stockData as PricePoint[];
         const dividendData = Array.isArray(entry.dividendData) ? entry.dividendData : [];
-        const initialPerTicker = initialAllocations[index] ?? 0;
-        const monthlyPerTicker = monthlyAllocations[index] ?? 0;
         const outcome=runBacktestCalculation({
-          symbol:entry.ticker,startDate,endDate,initialAmount:initialPerTicker,monthlyAmount:monthlyPerTicker,
-          reinvestDividends,transactionFeePct:Number(transactionFeePct),slippagePct:Number(slippagePct),dividendTaxPct:Number(dividendTaxPct),
+          symbol: entry.ticker,
+          startDate: scenario.start,
+          endDate: scenario.end,
+          initialAmount: scenario.initialAmount * allocationWeights[index],
+          monthlyAmount: scenario.monthlyAmount * allocationWeights[index],
+          reinvestDividends: scenario.reinvest,
+          transactionFeePct: scenario.feePct,
+          slippagePct: scenario.slippagePct,
+          dividendTaxPct: scenario.dividendTaxPct,
         },stockData,dividendData);
         if(!outcome.ok) throw new Error(outcome.error.message);
         const calculation=outcome.result;
@@ -680,6 +719,9 @@ export default function BacktestTool() {
       const combinedPortfolioHistory = aggregatePortfolioHistories(
         perTickerResults.map((entry) => entry.investment.portfolioHistory),
       );
+      const firstObservation = combinedPortfolioHistory[0];
+      const lastObservation = combinedPortfolioHistory.at(-1);
+      if (!firstObservation || !lastObservation) throw new Error('The backtest did not produce any portfolio observations.');
       setCoverage(perTickerResults.map(entry=>entry.ticker+' · '+entry.investment.appliedWindow.start+' to '+entry.investment.appliedWindow.end));
       const combinedDividendHistory = aggregateDividendHistories(
         perTickerResults.map((entry) => entry.tickerDividendHistory),
@@ -701,18 +743,21 @@ export default function BacktestTool() {
       const risk=portfolioRisk(flowAdjustedIndex);
       setRunContext({symbols: symbols.join(', '), allocation: symbols.map((symbol, index) =>
         symbol + ' ' + (allocationWeights[index] * 100).toFixed(4) + '%').join('; '),
-        currency, start: startDate, end: endDate, initialAmount: normalizedInitial, monthlyAmount: normalizedMonthly,
-        feePct: Number(transactionFeePct), slippagePct: Number(slippagePct), dividendTaxPct: Number(dividendTaxPct),
-        reinvest: reinvestDividends, calculatedAt: new Date().toISOString()});
+        currency: scenario.currency, start: scenario.start, end: scenario.end,
+        initialAmount: scenario.initialAmount, monthlyAmount: scenario.monthlyAmount,
+        feePct: scenario.feePct, slippagePct: scenario.slippagePct, dividendTaxPct: scenario.dividendTaxPct,
+        reinvest: scenario.reinvest, calculatedAt: new Date().toISOString()});
       setHistoryLimit(50);
       setResult({
+        scenario,
+        observedDates: { start: firstObservation.date, end: lastObservation.date },
         initialValue: totalInvested,
         finalValue,
         totalReturn,
         annualizedReturn,
         maxDrawdown: risk.maxDrawdownPct,
         sharpeRatio: risk.sharpe,
-        dividendsReinvested: reinvestDividends ? totalDividends : cashDividends,
+        dividendsReinvested: scenario.reinvest ? totalDividends : cashDividends,
         totalShares,
       });
     } catch(error) {
@@ -732,7 +777,24 @@ export default function BacktestTool() {
   return (
     <div className={shellClass}>
       <details className="data-details mb-4"><summary>Buy-and-hold / DCA assumptions</summary><p>No rebalancing. Monthly purchases on the next available price observation. Dividends use provider event dates. Purchase costs and dividend withholding apply to each asset. All assets must use the selected quote currency. Historical simulation, not a prediction.</p></details>
-      {!result&&<label className="terminal-label mb-4 max-w-48">Simulation currency<select className="terminal-input" value={currency} onChange={event=>setCurrency(event.target.value)}>{['USD','EUR','GBP','CHF','JPY'].map(code=><option key={code}>{code}</option>)}</select></label>}
+      <BacktestScenarios busy={isRunning} getScenario={() => result?.scenario ?? readScenario()} load={loadScenario} />
+      {baseline && <BacktestRunComparison baseline={baseline} current={result} clear={() => setBaseline(null)} />}
+      {!result && (
+        <label className="terminal-label mb-4 max-w-48">
+          Simulation currency
+          <select
+            className="terminal-input"
+            disabled={isRunning}
+            value={currency}
+            onChange={(event) => {
+              const code = event.target.value;
+              if (isBacktestCurrency(code)) setCurrency(code);
+            }}
+          >
+            {backtestCurrencies.map((code) => <option key={code}>{code}</option>)}
+          </select>
+        </label>
+      )}
       {coverage.length>0&&<details className="terminal-note mb-4"><summary>Data coverage · Yahoo Finance · Daily bars</summary>{coverage.map(item=><p className="mt-2" key={item}>{item}</p>)}</details>}
       {result && <div className="flex flex-wrap gap-6 border-y border-border py-3 text-xs"><span>Flow-adjusted maximum drawdown <strong>{formatPercent(result.maxDrawdown)}</strong></span><span>Sharpe (0% risk-free) <strong>{result.sharpeRatio?.toFixed(2) ?? '—'}</strong></span><span>Dividends held in cash remain in final value.</span></div>}
 
@@ -747,16 +809,17 @@ export default function BacktestTool() {
       )}
       {!result ? (
         <>
-          <div className={sectionClass}>
+          <fieldset className={sectionClass} aria-label="Backtest inputs" disabled={isRunning}>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className={captionClass}>Symbols</label>
+                  <label htmlFor="backtest-symbols" className={captionClass}>Symbols</label>
                   <span className="text-[11px] text-muted-foreground">
                     {parsedSymbols.length} {parsedSymbols.length === 1 ? 'ticker' : 'tickers'}
                   </span>
                 </div>
                 <Input
+                  id="backtest-symbols"
                   value={symbolsInput}
                   onChange={(event) => setSymbolsInput(event.target.value.toUpperCase())}
                   onBlur={(event) => {
@@ -784,14 +847,15 @@ export default function BacktestTool() {
                 )}
                 {hasSymbolsOverLimit && (
                   <p className="mt-1 text-[11px] text-rose-300">
-                    Limit is {MAX_TICKERS} tickers per run.
+                    Limit is {maxBacktestTickers} tickers per run.
                   </p>
                 )}
               </div>
               {showWeightsInput && (
                 <div className="sm:col-span-2">
-                  <label className={captionClass}>Weights % (Optional)</label>
+                  <label htmlFor="backtest-weights" className={captionClass}>Weights % (Optional)</label>
                   <Input
+                    id="backtest-weights"
                     value={weightsInput}
                     onChange={(event) => setWeightsInput(event.target.value)}
                     onBlur={(event) => {
@@ -831,9 +895,12 @@ export default function BacktestTool() {
                 </div>
               )}
               <div>
-                <label className={captionClass}>Initial Amount</label>
+                <label htmlFor="backtest-initial" className={captionClass}>Initial Amount</label>
                 <Input
+                  id="backtest-initial"
                   type="number"
+                  min="0"
+                  step="any"
                   value={initialAmount}
                   onChange={(event) => setInitialAmount(event.target.value)}
                   placeholder="10000"
@@ -841,9 +908,12 @@ export default function BacktestTool() {
                 />
               </div>
               <div>
-                <label className={captionClass}>Monthly Amount</label>
+                <label htmlFor="backtest-monthly" className={captionClass}>Monthly Amount</label>
                 <Input
+                  id="backtest-monthly"
                   type="number"
+                  min="0"
+                  step="any"
                   value={monthlyAmount}
                   onChange={(event) => setMonthlyAmount(event.target.value)}
                   placeholder="0"
@@ -859,9 +929,10 @@ export default function BacktestTool() {
               </div>
               <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
                 <div className="min-w-0">
-                  <label className={captionClass}>Start Date</label>
+                  <label htmlFor="backtest-start" className={captionClass}>Start Date</label>
                   <div className="relative mt-1">
                     <Input
+                      id="backtest-start"
                       type="date"
                       value={startDate}
                       onChange={(event) => setStartDate(event.target.value)}
@@ -871,9 +942,10 @@ export default function BacktestTool() {
                   </div>
                 </div>
                 <div className="min-w-0">
-                  <label className={captionClass}>End Date</label>
+                  <label htmlFor="backtest-end" className={captionClass}>End Date</label>
                   <div className="relative mt-1">
                     <Input
+                      id="backtest-end"
                       type="date"
                       value={endDate}
                       onChange={(event) => setEndDate(event.target.value)}
@@ -899,7 +971,7 @@ export default function BacktestTool() {
                 <span className="absolute left-0 top-0 h-6 w-6 rounded-full border border-border bg-card transition-transform peer-checked:translate-x-4" />
               </span>
             </label>
-          </div>
+          </fieldset>
 
           <Button
             onClick={runBacktest}
@@ -928,8 +1000,11 @@ export default function BacktestTool() {
                 {(activeSymbols.length > 0 ? activeSymbols : parsedSymbols).join(', ')}
               </h3>
               <span className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground">
-                {startDate} to {endDate}
+                {result.scenario.start} to {result.scenario.end}
               </span>
+              <button className="terminal-button" type="button" disabled={baseline === result} onClick={() => setBaseline(result)}>
+                {baseline === result ? 'Baseline selected' : 'Use as baseline'}
+              </button>
             </div>
           </div>
 
@@ -995,17 +1070,11 @@ export default function BacktestTool() {
               onClick={() => setHistoryLimit(value => value + 50)}>Show 50 older observations</button>}
           </details>}
           <Button
-            onClick={() => {
-              setResult(null);
-              setPortfolioHistory(null);
-              setDividendHistory(null);
-              setError(null);
-              setActiveSymbols([]);
-            }}
+            onClick={clearRun}
             className="h-9 w-full rounded-lg border border-border bg-background text-foreground hover:bg-secondary/70"
           >
             <Play className="mr-2 h-4 w-4" />
-            New Backtest
+            Edit inputs
           </Button>
         </div>
       )}

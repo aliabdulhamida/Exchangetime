@@ -24,7 +24,7 @@ import { isPriceSymbol } from '@/lib/asset-directory';
 import { rankWorkspaceCommand } from '@/lib/workspace-search';
 
 import AssetSearchResults from './asset-search-results';
-import { workspaces, sections, workspaceUrl, workspaceDescriptions, workspaceAliases } from './product-model';
+import { comparisonUrl, researchUrl, workspaces, sections, workspaceUrl, workspaceDescriptions, workspaceAliases } from './product-model';
 
 const WatchlistMenu = dynamic(() => import('./watchlist-menu'), { ssr: false });
 const TuneInRadioButton = dynamic(() => import('./tunein-radio-button'), { ssr: false });
@@ -218,7 +218,7 @@ export default function TopNav() {
         </div>
         <CommandList>
           {assetMode ? (
-            <AssetSearchResults query={query} visit={visit} />
+            <AssetSearchResults query={query} onSelect={(asset) => visit(researchUrl(asset.symbol, asset.kind !== 'EQUITY'))} />
           ) : (
             <>
               {query.trim().length >= 2 && !isCommand && (
@@ -245,11 +245,7 @@ export default function TopNav() {
                   )}
                   <CommandItem
                     value={symbol + ' compare prices'}
-                    onSelect={() =>
-                      visit(
-                        workspaceUrl('AssetComparison') + '&symbol=' + encodeURIComponent(symbol),
-                      )
-                    }
+                    onSelect={() => visit(comparisonUrl(symbol))}
                   >
                     Compare {symbol}
                   </CommandItem>

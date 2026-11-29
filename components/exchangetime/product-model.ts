@@ -46,6 +46,19 @@ export const workspaceUrl = (key: string) => '/dashboard?view=' + encodeURICompo
 export const researchUrl = (symbol: string, priceProfile = false) =>
   workspaceUrl('StockAnalysis') + '&symbol=' + encodeURIComponent(symbol) + (priceProfile ? '&profile=price' : '');
 
+export function comparisonUrl(symbol: string, against?: string, period = '3mo') {
+  const query = new URLSearchParams({ view: 'AssetComparison', symbol });
+  if (against) query.set('against', against);
+  if (period !== '3mo') query.set('period', period);
+  return '/dashboard?' + query.toString();
+}
+
+export function backtestUrl(symbols: readonly string[], start: string, end: string, currency: string) {
+  const query = new URLSearchParams({ view: 'BacktestTool', start, end, currency });
+  for (const symbol of symbols) query.append('symbol', symbol);
+  return '/dashboard?' + query.toString();
+}
+
 export const workspaceDescriptions: Record<string, string> = {
   MarketOverview: 'Global markets, sector rotation, and the sessions that matter.',
   AssetComparison: 'Compare two instruments over identical trading dates using observed closing prices.',

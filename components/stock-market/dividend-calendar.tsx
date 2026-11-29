@@ -4,9 +4,20 @@ import { CalendarX, ChevronLeft, ChevronRight, Filter, RefreshCw, X } from 'luci
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { CalendarDateJump, CalendarWeekStrip, ToolEmptyState } from '@/components/exchangetime/tool-ui';
+import {
+  CalendarAgenda,
+  CalendarExportButton,
+  CalendarResultSummary,
+  CalendarViewControls,
+} from '@/components/exchangetime/event-calendar-view';
+import {
+  CalendarDateJump,
+  CalendarWeekStrip,
+  ToolEmptyState,
+} from '@/components/exchangetime/tool-ui';
 import { useCalendarFeed } from '@/components/exchangetime/use-calendar-feed';
-import { calendarEmptyMessage, localCalendarKey as toLocalDateKey } from '@/lib/calendar-view';
+import { useEventCalendar } from '@/components/exchangetime/use-event-calendar';
+import { getISOWeek } from '@/lib/calendar-view';
 
 type DividendCalendarItem = {
   symbol: string;
@@ -23,29 +34,21 @@ type DividendCalendarItem = {
   paymentDate: string;
 };
 
-function toWeekStart(date: Date): Date {
-  const start = new Date(date);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-  return start;
-}
-
 function formatYield(yieldPct: number | null): string {
   if (yieldPct === null || !Number.isFinite(yieldPct)) return '–';
   return `${yieldPct.toFixed(2)}%`;
 }
 
-function getISOWeek(date: Date) {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() === 0 ? 7 : d.getUTCDay()));
-  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-}
+const initialFilters = {
+  ticker: '',
+  minYield: '',
+  market: '',
+  exchange: '',
+  instrumentType: '',
+  currency: '',
+};
 
 export default function DividendCalendar() {
-  const today = new Date();
-  const [weekStart, setWeekStart] = useState<Date>(() => toWeekStart(today));
-  const [selectedDayIdx, setSelectedDayIdx] = useState((today.getDay() + 6) % 7);
   const {
     data: dividendData,
     loading: loading,
@@ -54,24 +57,8 @@ export default function DividendCalendar() {
     refresh,
   } = useCalendarFeed<DividendCalendarItem>('/api/dividends');
   const [filterOpen, setFilterOpen] = useState(false);
-  const [filters, setFilters] = useState({
-    ticker: '',
-    minYield: '',
-    market: '',
-    exchange: '',
-    instrumentType: '',
-    currency: '',
-  });
+  const [filters, setFilters] = useState(initialFilters);
 
-  const weekDates = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart);
-    d.setDate(weekStart.getDate() + i);
-    return d;
-  });
-
-  const selectedDate = weekDates[selectedDayIdx];
-  const selectedKey = toLocalDateKey(selectedDate);
-  const items = dividendData[selectedKey] || [];
   const allItems = Object.values(dividendData).flat();
 
   const minYield = Number(filters.minYield);
@@ -90,7 +77,7 @@ export default function DividendCalendar() {
     ...new Set(allItems.map((item) => String(item.currency || '').trim()).filter(Boolean)),
   ].sort();
 
-  const filteredItems = items.filter((item) => {
+  function matchesFilters(item: DividendCalendarItem) {
     if (filters.ticker && !item.symbol.toLowerCase().includes(filters.ticker.trim().toLowerCase()))
       return false;
     if (hasMinYield) {
@@ -102,9 +89,18 @@ export default function DividendCalendar() {
     if (filters.instrumentType && item.instrumentType !== filters.instrumentType) return false;
     if (filters.currency && item.currency !== filters.currency) return false;
     return true;
-  });
+  }
 
-  const empty = calendarEmptyMessage(loading, notice, Object.hasOwn(dividendData, selectedKey), items.length);
+  const calendar = useEventCalendar(dividendData, matchesFilters, loading, notice);
+  const {
+    selectedDate,
+    scope,
+    day: { events: filteredItems },
+  } = calendar;
+  function resetFilters() {
+    setFilters(initialFilters);
+    calendar.setWatchlistOnly(false);
+  }
   return (
     <div className="calendar-workspace flex h-full min-h-0 flex-col">
       <div className="mb-3 flex items-center justify-between pr-16 sm:mb-4 sm:pr-20">
@@ -122,37 +118,34 @@ export default function DividendCalendar() {
           type="button"
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
           aria-label="Previous week"
-          onClick={() =>
-            setWeekStart((prev) => {
-              const next = new Date(prev);
-              next.setDate(prev.getDate() - 7);
-              return next;
-            })
-          }
+          onClick={() => calendar.shiftWeek(-1)}
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
         <h3 className="text-base font-semibold text-foreground sm:text-lg">
-          Week {getISOWeek(selectedDate)} · {selectedDate.toLocaleDateString('en-GB', {month: 'short', year: 'numeric'})}
+          Week {getISOWeek(selectedDate)} ·{' '}
+          {selectedDate.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}
         </h3>
         <button
           type="button"
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
           aria-label="Next week"
-          onClick={() =>
-            setWeekStart((prev) => {
-              const next = new Date(prev);
-              next.setDate(prev.getDate() + 7);
-              return next;
-            })
-          }
+          onClick={() => calendar.shiftWeek(1)}
         >
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
 
-      <CalendarDateJump date={selectedDate} onSelect={date => {setWeekStart(toWeekStart(date)); setSelectedDayIdx((date.getDay() + 6) % 7);}} />
-      <CalendarWeekStrip dates={weekDates} selected={selectedDayIdx} onSelect={setSelectedDayIdx} />
+      <CalendarDateJump date={selectedDate} onSelect={calendar.setDate} />
+      <CalendarViewControls {...calendar}>
+        <CalendarExportButton kind="dividend" {...calendar} />
+      </CalendarViewControls>
+      <CalendarWeekStrip
+        dates={calendar.week.map(({ date }) => date)}
+        selected={scope === 'day' ? calendar.selectedIndex : null}
+        onSelect={calendar.openDay}
+        counts={calendar.week.map(({ covered, events }) => (covered ? events.length : null))}
+      />
 
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="relative flex items-center gap-2">
@@ -251,16 +244,7 @@ export default function DividendCalendar() {
               <div className="mt-4 flex justify-between gap-2">
                 <button
                   className="flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-foreground hover:bg-muted/40"
-                  onClick={() =>
-                    setFilters({
-                      ticker: '',
-                      minYield: '',
-                      market: '',
-                      exchange: '',
-                      instrumentType: '',
-                      currency: '',
-                    })
-                  }
+                  onClick={resetFilters}
                 >
                   <X className="h-3 w-3" /> Reset
                 </button>
@@ -275,9 +259,7 @@ export default function DividendCalendar() {
           )}
         </div>
 
-        <span className="rounded-full px-2 py-0.5 text-xs font-semibold text-foreground">
-          {filteredItems.length} of {items.length} entries
-        </span>
+        <CalendarResultSummary {...calendar} />
       </div>
 
       <style jsx>{`
@@ -296,14 +278,32 @@ export default function DividendCalendar() {
         }
       `}</style>
 
-      {filteredItems.length === 0 ? (
+      {calendar.count === 0 ? (
         <ToolEmptyState
           icon={<CalendarX size={25} strokeWidth={1.5} />}
-          title={empty.title}
-          description={empty.description}
-          action={items.length ? <button type="button" className="terminal-button" onClick={() =>
-            setFilters({ticker: '', minYield: '', market: '', exchange: '', instrumentType: '', currency: ''})}>Clear filters</button>
-            : notice && !loading ? <button type="button" className="terminal-button" onClick={refresh}>Retry calendar</button> : undefined}
+          title={calendar.empty.title}
+          description={calendar.empty.description}
+          action={
+            calendar.total ? (
+              <button type="button" className="terminal-button" onClick={resetFilters}>
+                Clear filters
+              </button>
+            ) : notice && !loading ? (
+              <button type="button" className="terminal-button" onClick={refresh}>
+                Retry calendar
+              </button>
+            ) : undefined
+          }
+        />
+      ) : scope === 'week' ? (
+        <CalendarAgenda
+          week={calendar.week}
+          openDay={calendar.openDay}
+          describe={(item) =>
+            item.forwardYieldPct != null && Number.isFinite(item.forwardYieldPct)
+              ? formatYield(item.forwardYieldPct) + ' forward yield'
+              : null
+          }
         />
       ) : (
         <div className="et-scrollbar min-h-[260px] flex-1 space-y-3 overflow-y-auto pr-1 sm:min-h-[360px] sm:pr-2 lg:min-h-0">

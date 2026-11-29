@@ -20,7 +20,7 @@ import { normalizeMarketView } from '@/lib/market-view';
 import DataFreshness from './data-freshness';
 import MarketChart, { Sparkline } from './market-chart';
 import MarketSessions from './market-sessions';
-import { researchUrl, workspaceUrl } from './product-model';
+import { comparisonUrl, researchUrl, workspaceUrl } from './product-model';
 import { SectorView, sectors } from './sector-performance';
 import { useMarketSeries, seriesChange, signedPercent } from './use-market-series';
 
@@ -404,7 +404,7 @@ export default function MarketOverview() {
                   </Link>
                 </div>
                 <div className="market-history-controls">
-                  <span>Price performance</span>
+                  <Link className="terminal-button" href={comparisonUrl(selected)}>Compare prices</Link>
                   <div className="market-time-ranges" aria-label="Chart time range">
                     {ranges.map((item) => (
                       <button

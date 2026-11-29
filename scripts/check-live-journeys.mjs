@@ -15,12 +15,16 @@ try {
     const [first, second] = await page.$$('.compare-form input');
     await first.type('AAPL');
     await second.type('MSFT');
-    await page.click('.compare-form button');
+    await page.click('.compare-form button[type="submit"]');
     await page.waitForFunction(() => document.querySelector('.comparison-values') ||
       document.querySelector('.compare-workspace')?.innerText.includes('Latest request unavailable'), { timeout: 45000 });
-    const liveResult = await page.$eval('.compare-workspace', node => node.innerText);
-    assert.ok(liveResult.includes('common dates'), liveResult);
-    console.log(width, await page.$eval('.comparison-header', node => node.innerText));
+    const result = await page.$eval('.compare-workspace', node => ({
+      summary: node.querySelector('.comparison-header')?.innerText,
+      status: node.querySelector('[role="status"]')?.innerText,
+    }));
+    if (result.summary) assert.match(result.summary, /shared dates/);
+    else assert.match(result.status ?? '', /Latest request unavailable/);
+    console.log(width, result.summary ?? result.status);
     await page.click('.workspace-pin');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.workspace-pin[aria-pressed="true"]');

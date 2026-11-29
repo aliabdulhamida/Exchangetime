@@ -14,9 +14,20 @@ import {
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { CalendarDateJump, CalendarWeekStrip, ToolEmptyState } from '@/components/exchangetime/tool-ui';
+import {
+  CalendarAgenda,
+  CalendarExportButton,
+  CalendarResultSummary,
+  CalendarViewControls,
+} from '@/components/exchangetime/event-calendar-view';
+import {
+  CalendarDateJump,
+  CalendarWeekStrip,
+  ToolEmptyState,
+} from '@/components/exchangetime/tool-ui';
 import { useCalendarFeed } from '@/components/exchangetime/use-calendar-feed';
-import { calendarEmptyMessage, localCalendarKey as toLocalDateKey } from '@/lib/calendar-view';
+import { useEventCalendar } from '@/components/exchangetime/use-event-calendar';
+import { getISOWeek } from '@/lib/calendar-view';
 
 type EarningsCalendarItem = {
   symbol: string;
@@ -35,6 +46,16 @@ type EarningsCalendarItem = {
   market: string;
   instrumentType: string;
   exchange: string;
+};
+
+const initialFilters = {
+  ticker: '',
+  session: '',
+  epsForecast: '',
+  market: '',
+  exchange: '',
+  instrumentType: '',
+  reportState: '',
 };
 
 export default function EarningsCalendar() {
@@ -84,24 +105,7 @@ export default function EarningsCalendar() {
     if (num >= 1e3) return (num / 1e3).toFixed(2) + 'K';
     return num.toString();
   }
-  function toWeekStart(date: Date): Date {
-    const start = new Date(date);
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-    return start;
-  }
 
-  const today = new Date();
-  const [weekStart, setWeekStart] = useState<Date>(() => toWeekStart(today));
-  const [selectedDayIdx, setSelectedDayIdx] = useState((today.getDay() + 6) % 7);
-
-  const weekDates = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart);
-    d.setDate(weekStart.getDate() + i);
-    return d;
-  });
-
-  const selectedDate = weekDates[selectedDayIdx];
   const {
     data: earningsData,
     loading: loadingEarnings,
@@ -110,21 +114,11 @@ export default function EarningsCalendar() {
     refresh,
   } = useCalendarFeed<EarningsCalendarItem>('/api/earnings-calendar');
 
-  const selectedKey = toLocalDateKey(weekDates[selectedDayIdx]);
-  const items = earningsData[selectedKey] || [];
   const allItems = Object.values(earningsData).flat();
 
   // Filter menu state
   const [filterOpen, setFilterOpen] = useState(false);
-  const [filters, setFilters] = useState({
-    ticker: '',
-    session: '',
-    epsForecast: '',
-    market: '',
-    exchange: '',
-    instrumentType: '',
-    reportState: '',
-  });
+  const [filters, setFilters] = useState(initialFilters);
 
   const marketOptions = [
     ...new Set(allItems.map((item) => String(item.market || '').trim()).filter(Boolean)),
@@ -169,7 +163,7 @@ export default function EarningsCalendar() {
     return true;
   }
 
-  const filteredItems = items.filter((item) => {
+  function matchesFilters(item: EarningsCalendarItem) {
     if (filters.ticker && !item.symbol.toLowerCase().includes(filters.ticker.trim().toLowerCase()))
       return false;
     if (filters.session && item.hour !== filters.session) return false;
@@ -180,17 +174,18 @@ export default function EarningsCalendar() {
     if (filters.instrumentType && item.instrumentType !== filters.instrumentType) return false;
     if (filters.reportState && !reportStateMatches(item, filters.reportState)) return false;
     return Boolean(item.symbol);
-  });
-
-  function getISOWeek(date: Date) {
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-    d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() === 0 ? 7 : d.getUTCDay()));
-    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-    const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-    return weekNo;
   }
 
-  const empty = calendarEmptyMessage(loadingEarnings, notice, Object.hasOwn(earningsData, selectedKey), items.length);
+  const calendar = useEventCalendar(earningsData, matchesFilters, loadingEarnings, notice);
+  const {
+    selectedDate,
+    scope,
+    day: { events: filteredItems },
+  } = calendar;
+  function resetFilters() {
+    setFilters(initialFilters);
+    calendar.setWatchlistOnly(false);
+  }
   return (
     <div className="calendar-workspace flex h-full min-h-0 flex-col">
       <div className="mb-3 flex items-center justify-between pr-16 sm:mb-4 sm:pr-20">
@@ -208,37 +203,34 @@ export default function EarningsCalendar() {
           type="button"
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
           aria-label="Previous week"
-          onClick={() =>
-            setWeekStart((prev) => {
-              const next = new Date(prev);
-              next.setDate(prev.getDate() - 7);
-              return next;
-            })
-          }
+          onClick={() => calendar.shiftWeek(-1)}
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
         <h3 className="text-base font-semibold text-foreground sm:text-lg">
-          Week {getISOWeek(selectedDate)} · {selectedDate.toLocaleDateString('en-GB', {month: 'short', year: 'numeric'})}
+          Week {getISOWeek(selectedDate)} ·{' '}
+          {selectedDate.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}
         </h3>
         <button
           type="button"
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
           aria-label="Next week"
-          onClick={() =>
-            setWeekStart((prev) => {
-              const next = new Date(prev);
-              next.setDate(prev.getDate() + 7);
-              return next;
-            })
-          }
+          onClick={() => calendar.shiftWeek(1)}
         >
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
 
-      <CalendarDateJump date={selectedDate} onSelect={date => {setWeekStart(toWeekStart(date)); setSelectedDayIdx((date.getDay() + 6) % 7);}} />
-      <CalendarWeekStrip dates={weekDates} selected={selectedDayIdx} onSelect={setSelectedDayIdx} />
+      <CalendarDateJump date={selectedDate} onSelect={calendar.setDate} />
+      <CalendarViewControls {...calendar}>
+        <CalendarExportButton kind="earnings" {...calendar} />
+      </CalendarViewControls>
+      <CalendarWeekStrip
+        dates={calendar.week.map(({ date }) => date)}
+        selected={scope === 'day' ? calendar.selectedIndex : null}
+        onSelect={calendar.openDay}
+        counts={calendar.week.map(({ covered, events }) => (covered ? events.length : null))}
+      />
 
       <div className="flex min-h-0 flex-1 flex-col space-y-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -392,17 +384,7 @@ export default function EarningsCalendar() {
                 <div className="mt-4 flex justify-between gap-2">
                   <button
                     className="flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-foreground hover:bg-muted/40"
-                    onClick={() =>
-                      setFilters({
-                        ticker: '',
-                        session: '',
-                        epsForecast: '',
-                        market: '',
-                        exchange: '',
-                        instrumentType: '',
-                        reportState: '',
-                      })
-                    }
+                    onClick={resetFilters}
                   >
                     <X className="h-3 w-3" /> Reset
                   </button>
@@ -417,12 +399,7 @@ export default function EarningsCalendar() {
             )}
           </div>
 
-          <span
-            className="rounded-full px-2 py-0.5 text-xs font-semibold text-foreground"
-            title="Number of companies reporting"
-          >
-            {filteredItems.length} of {items.length} reporting
-          </span>
+          <CalendarResultSummary {...calendar} />
         </div>
 
         <style jsx>{`
@@ -441,14 +418,28 @@ export default function EarningsCalendar() {
           }
         `}</style>
 
-        {filteredItems.length === 0 ? (
+        {calendar.count === 0 ? (
           <ToolEmptyState
             icon={<CalendarX size={25} strokeWidth={1.5} />}
-            title={empty.title}
-            description={empty.description}
-            action={items.length ? <button type="button" className="terminal-button" onClick={() =>
-              setFilters({ticker: '', session: '', epsForecast: '', market: '', exchange: '', instrumentType: '', reportState: ''})}>Clear filters</button>
-              : notice && !loadingEarnings ? <button type="button" className="terminal-button" onClick={refresh}>Retry calendar</button> : undefined}
+            title={calendar.empty.title}
+            description={calendar.empty.description}
+            action={
+              calendar.total ? (
+                <button type="button" className="terminal-button" onClick={resetFilters}>
+                  Clear filters
+                </button>
+              ) : notice && !loadingEarnings ? (
+                <button type="button" className="terminal-button" onClick={refresh}>
+                  Retry calendar
+                </button>
+              ) : undefined
+            }
+          />
+        ) : scope === 'week' ? (
+          <CalendarAgenda
+            week={calendar.week}
+            openDay={calendar.openDay}
+            describe={(item) => (item.hour ? formatHour(item.hour) : null)}
           />
         ) : (
           <div className="et-scrollbar min-h-[260px] flex-1 space-y-3 overflow-y-auto pr-1 sm:min-h-[360px] sm:pr-2 lg:min-h-0">

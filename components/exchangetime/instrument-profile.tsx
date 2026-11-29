@@ -7,7 +7,7 @@ import { assetKinds } from '@/lib/asset-directory';
 import { formatQuote } from '@/lib/research-history';
 
 import MarketChart from './market-chart';
-import { workspaceUrl } from './product-model';
+import { comparisonUrl } from './product-model';
 import { signedPercent, useMarketSeries } from './use-market-series';
 
 export default function InstrumentProfile({ symbol }: { symbol: string }) {
@@ -24,7 +24,7 @@ export default function InstrumentProfile({ symbol }: { symbol: string }) {
   return <section className="instrument-profile" aria-label="Instrument price history">
     <div className="instrument-actions">
       <button className="terminal-button" onClick={() => window.dispatchEvent(new Event('et-asset-search'))}>Find another instrument</button>
-      <Link className="terminal-button" href={workspaceUrl('AssetComparison') + '&symbol=' + encodeURIComponent(symbol)}>Compare prices ↗</Link>
+      <Link className="terminal-button" href={comparisonUrl(symbol)}>Compare prices ↗</Link>
       <button className="terminal-button" onClick={() => window.dispatchEvent(new CustomEvent('et-watchlist', { detail: symbol }))}>Add to watchlist</button>
     </div>
     <header className="instrument-heading">

@@ -380,7 +380,10 @@
 .planner-result dd, .comparison-values dd { font-variant-numeric: tabular-nums; font-weight: 600; }
 .planner-result dl > div:first-child dd, .comparison-values dd { font-size: 24px; }
 .compare-form { margin-block: 18px; }
-.compare-form label { flex: 1 1 150px; }
+.comparison-symbol-field { flex: 1 1 150px; min-width: 0; }
+.comparison-symbol-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.comparison-symbol-controls input { min-width: 0; }
+.comparison-symbol-controls .comparison-search-trigger { min-width: 44px; justify-content: center; padding-inline: 0; }
 .compare-form button { min-height: 42px; }
 .comparison-header { margin-block: 24px 10px; }
 .comparison-values { display: flex; gap: 32px; margin-bottom: 12px; }

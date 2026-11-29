@@ -59,30 +59,33 @@ export function CalendarWeekStrip({
   dates,
   selected,
   onSelect,
+  counts,
 }: {
   dates: Date[];
-  selected: number;
+  selected: number | null;
   onSelect: (index: number) => void;
+  counts?: readonly (number | null)[];
 }) {
   return (
     <div className="calendar-week-strip" role="group" aria-label="Select calendar date">
-      {dates.map((date, index) => (
-        <button
+      {dates.map((date, index) => {
+        const count = counts?.[index];
+        const dateLabel = date.toLocaleDateString('en-GB', {
+          weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+        });
+        const countLabel = count == null ? '' : `, ${count} ${count === 1 ? 'event' : 'events'}`;
+        return <button
           type="button"
           key={date.toISOString()}
           aria-pressed={selected === index}
-          aria-label={date.toLocaleDateString('en-GB', {
-            weekday: 'long',
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          })}
+          aria-label={dateLabel + countLabel}
           onClick={() => onSelect(index)}
         >
           <span>{date.toLocaleDateString('en-GB', { weekday: 'short' })}</span>
           <strong>{date.getDate()}</strong>
-        </button>
-      ))}
+          {count != null && <span className="calendar-day-count" aria-hidden>{count}</span>}
+        </button>;
+      })}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { Command as CommandPrimitive } from 'cmdk';
 import { Search } from 'lucide-react';
 import * as React from 'react';
 
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 const Command = React.forwardRef<
@@ -26,12 +26,22 @@ Command.displayName = CommandPrimitive.displayName;
 type CommandDialogProps = DialogProps & {
   filter?: React.ComponentPropsWithoutRef<typeof CommandPrimitive>['filter'];
   shouldFilter?: boolean;
+  title?: string;
+  trigger?: React.ReactNode;
 };
 
-const CommandDialog = ({ children, filter, shouldFilter, ...props }: CommandDialogProps) => {
+const CommandDialog = ({
+  children,
+  filter,
+  shouldFilter,
+  title = 'Search assets and workspaces',
+  trigger,
+  ...props
+}: CommandDialogProps) => {
   return (
     <Dialog {...props}>
-      <DialogContent className="overflow-hidden p-0 shadow-lg">
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent className="overflow-hidden p-0 shadow-lg" aria-describedby={undefined}>
         <span
           style={{
             position: 'absolute',
@@ -44,7 +54,7 @@ const CommandDialog = ({ children, filter, shouldFilter, ...props }: CommandDial
             border: 0,
           }}
         >
-          <DialogTitle>Search assets and workspaces</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </span>
         <Command
           filter={filter}

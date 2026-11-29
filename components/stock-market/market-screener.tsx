@@ -4,7 +4,7 @@ import { AlertCircle, RefreshCw, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { researchUrl, workspaceUrl } from '@/components/exchangetime/product-model';
+import { comparisonUrl, researchUrl, workspaceUrl } from '@/components/exchangetime/product-model';
 import RecordError from '@/components/exchangetime/record-error';
 import { useLocalRecords } from '@/components/exchangetime/use-local-records';
 import { Alert } from '@/components/ui/alert';
@@ -469,9 +469,12 @@ export default function MarketScreener() {
                     </p>
                   </div>
                 </div>
-                <div className="mt-2 flex justify-between text-xs text-muted-foreground">
+                <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <span>{valuationMeasures[measure]}: {row[measure]?.toFixed(2) ?? '—'}</span>
-                  <Link className="underline" href={workspaceUrl('TechnicalAnalysis') + '&symbol=' + encodeURIComponent(row.symbol)}>Chart ↗</Link>
+                  <div className="flex gap-3">
+                    <Link className="underline" href={workspaceUrl('TechnicalAnalysis') + '&symbol=' + encodeURIComponent(row.symbol)}>Chart ↗</Link>
+                    <Link className="underline" href={comparisonUrl(row.symbol)} aria-label={`Compare ${row.symbol}`}>Compare</Link>
+                  </div>
                 </div>
 
                 <div className="mt-3 grid grid-cols-3 gap-2 rounded-md border border-border/60 bg-card/60 p-2">
@@ -571,7 +574,10 @@ export default function MarketScreener() {
                     </td>
                     <td className="px-3 py-2 text-foreground">
                       <p className="line-clamp-1">{row.name}</p>
-                      <Link className="text-xs text-muted-foreground hover:underline" href={workspaceUrl('TechnicalAnalysis') + '&symbol=' + encodeURIComponent(row.symbol)}>Chart ↗</Link>
+                      <div className="flex gap-3 text-xs text-muted-foreground">
+                        <Link className="hover:underline" href={workspaceUrl('TechnicalAnalysis') + '&symbol=' + encodeURIComponent(row.symbol)}>Chart ↗</Link>
+                        <Link className="hover:underline" href={comparisonUrl(row.symbol)} aria-label={`Compare ${row.symbol}`}>Compare</Link>
+                      </div>
                     </td>
                     <td className="px-3 py-2 text-right text-foreground">
                       {formatPrice(row.price, row.currency)}

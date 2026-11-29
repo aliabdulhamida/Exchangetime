@@ -1,5 +1,6 @@
 'use client';
 
+import { Link2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
@@ -14,11 +15,13 @@ import {
 } from 'recharts';
 
 import { isPriceSymbol } from '@/lib/asset-directory';
+import { isBacktestCurrency } from '@/lib/backtest-preset';
 import { downloadCsv } from '@/lib/csv-export';
 import { comparePortfolio, portfolioRisk, type PortfolioObservation } from '@/lib/portfolio-risk';
 
+import ComparisonInstrumentField from './comparison-instrument-field';
 import FinancialTooltip from './financial-tooltip';
-import { researchUrl, workspaceUrl } from './product-model';
+import { backtestUrl, comparisonUrl, researchUrl } from './product-model';
 import { ToolSegmented } from './tool-ui';
 import { signedPercent, useMarketSeries, type MarketSeries } from './use-market-series';
 
@@ -31,21 +34,42 @@ function observations(series?: MarketSeries): PortfolioObservation[] {
   );
 }
 
+const periods = [
+  { value: '5', label: '5 sessions', sessions: 5 },
+  { value: '21', label: '21 sessions', sessions: 21 },
+  { value: '3mo', label: '3 months', sessions: 0 },
+  { value: '1y', label: '1 year', sessions: 0 },
+];
+
+const benchmarks = [
+  { symbol: '^GSPC', name: 'S&P 500' },
+  { symbol: '^NDX', name: 'Nasdaq 100' },
+  { symbol: '^GDAXI', name: 'DAX' },
+];
+
 export default function AssetComparison() {
   const params = useSearchParams();
-  const first = params?.get('symbol')?.toUpperCase() ?? '';
-  const second = params?.get('against')?.toUpperCase() ?? '';
+  const first = params?.get('symbol')?.trim().toUpperCase() ?? '';
+  const second = params?.get('against')?.trim().toUpperCase() ?? '';
+  const period = periods.find(({ value }) => value === params?.get('period')) ?? periods[2];
   return (
-    <Comparison key={JSON.stringify([first, second])} initialFirst={first} initialSecond={second} />
+    <Comparison
+      key={JSON.stringify([first, second])}
+      initialFirst={first}
+      initialSecond={second}
+      period={period}
+    />
   );
 }
 
 function Comparison({
   initialFirst,
   initialSecond,
+  period,
 }: {
   initialFirst: string;
   initialSecond: string;
+  period: (typeof periods)[number];
 }) {
   const router = useRouter();
   const [first, setFirst] = useState(initialFirst);
@@ -54,64 +78,140 @@ function Comparison({
     isPriceSymbol(initialFirst) && isPriceSymbol(initialSecond) && initialFirst !== initialSecond
       ? [initialFirst, initialSecond]
       : [];
-  const [range, setRange] = useState('all');
   const [error, setError] = useState('');
-  const { entries, refresh } = useMarketSeries(pair);
+  const [share, setShare] = useState<{ url: string; fallback?: string }>();
+  const historyRange = period.value === '1y' ? '1y' : '3mo';
+  const { entries, refresh } = useMarketSeries(pair, historyRange);
   const [left, right] = pair.map((symbol) => entries[symbol]);
   const all = comparePortfolio(observations(left?.data), observations(right?.data));
-  const window = range === 'all' ? all : all.slice(-(Number(range) + 1));
+  const recent = period.sessions > 0 ? all.slice(-(period.sessions + 1)) : all;
   const points =
-    range === 'all'
+    recent.length === all.length
       ? all
       : comparePortfolio(
-          window.map((point) => ({ date: point.date, value: point.portfolio })),
-          window.map((point) => ({ date: point.date, value: point.benchmark })),
+          recent.map((point) => ({ date: point.date, value: point.portfolio })),
+          recent.map((point) => ({ date: point.date, value: point.benchmark })),
         );
   const last = points.at(-1);
+  const sharedCurrency =
+    left?.data?.currency === right?.data?.currency ? left?.data?.currency : null;
+  const returnGap = last ? last.portfolio - last.benchmark : null;
+  const firstSymbol = first.trim().toUpperCase();
   const warnings = pair.filter((symbol) => entries[symbol]?.error);
+  const comparisonLink = pair.length ? comparisonUrl(pair[0], pair[1], period.value) : '';
+  const shareStatus = share?.url === comparisonLink ? share : undefined;
+
+  function compareWith(value: string) {
+    const against = value.trim().toUpperCase();
+    if (!isPriceSymbol(firstSymbol) || !isPriceSymbol(against) || firstSymbol === against) {
+      setError('Enter two distinct ticker symbols.');
+      return;
+    }
+    setError('');
+    if (firstSymbol === initialFirst && against === initialSecond) refresh();
+    else router.push(comparisonUrl(firstSymbol, against, period.value), { scroll: false });
+  }
+
+  function updateFirst(symbol: string) {
+    setFirst(symbol);
+    setError('');
+  }
+
+  function updateSecond(symbol: string) {
+    setSecond(symbol);
+    setError('');
+  }
+
+  async function copyComparison() {
+    const link = new URL(comparisonLink, window.location.origin).href;
+    try {
+      await navigator.clipboard.writeText(link);
+      setShare({ url: comparisonLink });
+    } catch {
+      setShare({ url: comparisonLink, fallback: link });
+    }
+  }
+
   return (
     <section className="compare-workspace">
       <form
         className="compare-form"
         onSubmit={(event) => {
           event.preventDefault();
-          const symbols = [first, second].map((value) => value.trim().toUpperCase());
-          if (!symbols.every(isPriceSymbol) || symbols[0] === symbols[1]) {
-            setError('Enter two distinct ticker symbols.');
-            return;
-          }
-          setError('');
-          if (symbols.join('|') === pair.join('|')) refresh();
-          else
-            router.push(
-              workspaceUrl('AssetComparison') +
-                '&' +
-                new URLSearchParams({ symbol: symbols[0], against: symbols[1] }),
-              { scroll: false },
-            );
+          compareWith(second);
         }}
       >
-        <label className="planner-field">
-          First ticker
-          <input
-            required
-            value={first}
-            placeholder="Ticker symbol"
-            onChange={(event) => setFirst(event.target.value.toUpperCase())}
-          />
-        </label>
-        <label className="planner-field">
-          Compare with
-          <input
-            required
-            value={second}
-            placeholder="Ticker symbol"
-            onChange={(event) => setSecond(event.target.value.toUpperCase())}
-          />
-        </label>
-        <button className="terminal-button primary">Compare prices</button>
+        <ComparisonInstrumentField
+          name="symbol"
+          label="First ticker"
+          searchLabel="Find first instrument"
+          value={first}
+          otherSymbol={second}
+          onChange={updateFirst}
+        />
+        <ComparisonInstrumentField
+          name="against"
+          label="Compare with"
+          searchLabel="Find comparison instrument"
+          value={second}
+          otherSymbol={first}
+          onChange={updateSecond}
+        />
+        <button type="submit" className="terminal-button primary">
+          Compare prices
+        </button>
       </form>
+      {isPriceSymbol(firstSymbol) && (
+        <div className="comparison-benchmarks" role="group" aria-label="Benchmark shortcuts">
+          <span>Benchmarks</span>
+          {benchmarks
+            .filter(({ symbol }) => symbol !== firstSymbol)
+            .map(({ symbol, name }) => (
+              <button
+                type="button"
+                key={symbol}
+                className="terminal-button"
+                onClick={() => compareWith(symbol)}
+              >
+                {name}
+              </button>
+            ))}
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
+      {comparisonLink && (
+        <div className="comparison-controls">
+          <ToolSegmented
+            value={period.value}
+            onChange={(next) => {
+              if (next !== period.value)
+                router.replace(comparisonUrl(pair[0], pair[1], next), { scroll: false });
+              setShare(undefined);
+            }}
+            label="Comparison period"
+            options={periods}
+          />
+          <button type="button" className="terminal-button" onClick={copyComparison}>
+            <Link2 size={15} aria-hidden /> Copy comparison link
+          </button>
+        </div>
+      )}
+      {shareStatus && (
+        <div className="market-share-notice">
+          <p role="status">
+            {shareStatus.fallback ? 'Copy the comparison link below.' : 'Comparison link copied.'}
+          </p>
+          {shareStatus.fallback && (
+            <input
+              className="terminal-input"
+              aria-label="Comparison link"
+              readOnly
+              value={shareStatus.fallback}
+              onFocus={(event) => event.target.select()}
+            />
+          )}
+        </div>
+      )}
       {pair.length > 0 && (!left || !right) && (
         <p role="status">Fetching observed prices for {pair.join(' and ')}…</p>
       )}
@@ -137,39 +237,71 @@ function Comparison({
             <p>
               {points[0].date} – {last.date} · {points.length} shared dates
             </p>
+            {period.sessions > points.length - 1 && (
+              <p>Only {points.length - 1} shared sessions available.</p>
+            )}
           </header>
-          <ToolSegmented
-            value={range}
-            onChange={setRange}
-            label="Comparison period"
-            options={[
-              ...(all.length > 5 ? [{ value: '5', label: '5 sessions' }] : []),
-              ...(all.length > 21 ? [{ value: '21', label: '21 sessions' }] : []),
-              { value: 'all', label: 'Full period' },
-            ]}
-          />
           <dl className="comparison-values compare-results">
-            {[last.portfolio, last.benchmark].map((value, index) => (
-              <div key={pair[index]}>
-                <dt>
-                  <i className="comparison-line" aria-hidden />
-                  <Link href={researchUrl(pair[index])}>{pair[index]}</Link>
-                </dt>
-                <dd>{signedPercent(value - 100)}</dd>
-                <dd className="comparison-risk">
-                  Max drawdown{' '}
-                  {signedPercent(
-                    portfolioRisk(
-                      points.map((point) => ({
-                        date: point.date,
-                        value: index ? point.benchmark : point.portfolio,
-                      })),
-                    ).maxDrawdownPct,
+            {pair.map((symbol, index) => {
+              const instrument = entries[symbol]?.data;
+              const instrumentType = instrument?.instrumentType;
+              return (
+                <div key={symbol}>
+                  <dt>
+                    <i className="comparison-line" aria-hidden />
+                    <Link
+                      href={researchUrl(
+                        symbol,
+                        Boolean(instrumentType && instrumentType !== 'EQUITY'),
+                      )}
+                    >
+                      {symbol}
+                    </Link>
+                  </dt>
+                  <dd>{signedPercent((index ? last.benchmark : last.portfolio) - 100)}</dd>
+                  <dd className="comparison-risk">
+                    Max drawdown{' '}
+                    {signedPercent(
+                      portfolioRisk(
+                        points.map((point) => ({
+                          date: point.date,
+                          value: index ? point.benchmark : point.portfolio,
+                        })),
+                      ).maxDrawdownPct,
+                    )}
+                  </dd>
+                  {isBacktestCurrency(instrument?.currency) && (
+                    <dd className="comparison-backtest-link">
+                      <Link
+                        className="terminal-button"
+                        href={backtestUrl([symbol], points[0].date, last.date, instrument.currency)}
+                        aria-label={`Backtest ${symbol}`}
+                      >
+                        Backtest
+                      </Link>
+                    </dd>
                   )}
-                </dd>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </dl>
+          {returnGap !== null && (
+            <p className="comparison-spread">
+              Return gap ({pair[0]} minus {pair[1]}){' '}
+              <strong>
+                {returnGap >= 0 ? '+' : ''}
+                {returnGap.toFixed(2)} pp
+              </strong>
+            </p>
+          )}
+          {isBacktestCurrency(sharedCurrency) && (
+            <Link
+              className="terminal-button comparison-portfolio-backtest"
+              href={backtestUrl(pair, points[0].date, last.date, sharedCurrency)}
+            >
+              Backtest as portfolio
+            </Link>
+          )}
           <div
             className="h-64"
             role="img"
@@ -207,7 +339,7 @@ function Comparison({
               type="button"
               className="terminal-button"
               onClick={() =>
-                downloadCsv('indexed-prices.csv', [
+                downloadCsv(`indexed-prices-${pair.join('-')}-${period.value}.csv`, [
                   ['Date (UTC)', ...pair],
                   ...points.map((point) => [point.date, point.portfolio, point.benchmark]),
                 ])
@@ -247,9 +379,9 @@ function Comparison({
         <details className="data-details">
           <summary>Yahoo Finance · Daily · May be delayed</summary>
           <p>
-            Three months of prices, indexed to 100 on the first shared UTC date. Local-currency
-            returns exclude dividends and FX conversion. The current session can change before
-            close.
+            Daily prices in each instrument’s quote currency, indexed to 100 on the first shared UTC
+            date. The comparison applies no additional dividend adjustments or FX conversion. The
+            current session can change before close.
           </p>
         </details>
       )}

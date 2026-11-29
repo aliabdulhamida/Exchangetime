@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { backtestScenariosKey, savedBacktestScenariosSchema } from './backtest-scenarios';
 import { exportBackup, exportRecoveryCopy, readBackup, restoreBackup } from './personal-backup';
 
 function storage(initial: Record<string, string>) {
@@ -11,6 +12,36 @@ function storage(initial: Record<string, string>) {
   };
 }
 const records = { portfolioBaseCurrency: 'EUR', 'et.goals.v1': '[]' };
+const scenario = {
+  symbols: ['EUNL.DE', 'SXR8.DE'],
+  weights: [67.125, 32.875],
+  currency: 'EUR',
+  start: '2020-01-01',
+  end: '2024-02-29',
+  initialAmount: 5000,
+  monthlyAmount: 325.5,
+  feePct: 0.2,
+  slippagePct: 0.05,
+  dividendTaxPct: 15,
+  reinvest: false,
+};
+
+it('round trips a saved backtest with exact weights and assumptions without touching other groups', () => {
+  const saved = JSON.stringify([{ name: 'ETF scenario', scenario }]);
+  const target = storage({ portfolioBaseCurrency: 'USD' });
+  const file = exportBackup(storage({ [backtestScenariosKey]: saved, portfolioBaseCurrency: 'EUR' }));
+  expect(readBackup(file).find(({ key }) => key === backtestScenariosKey)).toMatchObject({ count: 1 });
+  restoreBackup(target, file, [backtestScenariosKey]);
+  expect(target.getItem(backtestScenariosKey)).toBe(saved);
+  expect(target.getItem('portfolioBaseCurrency')).toBe('USD');
+});
+
+it('rejects saved backtests with mismatched weights or invalid model assumptions', () => {
+  for (const overrides of [{ weights: [100] }, { symbols: ['EUNL.DE', 'EUNL.DE'] }, { end: '2024-02-30' }, { feePct: 100 }, { monthlyAmount: -100 }]) {
+    expect(savedBacktestScenariosSchema.safeParse([{ name: 'Invalid', scenario: { ...scenario, ...overrides } }]).success).toBe(false);
+  }
+  expect(savedBacktestScenariosSchema.safeParse([{ name: 'Equal weights', scenario: { ...scenario, weights: [] } }]).success).toBe(true);
+});
 describe('personal backup', () => {
   it('backs up and restores saved screens, including recovery of unreadable screens', () => {
     const screens = JSON.stringify([{name: 'Growth', tab: 'gainers', query: '', volume: '0', relative: '0', order: 'provider'}]);

@@ -1,3 +1,5 @@
+import { downloadFile } from './download-file';
+
 type Cell = string | number;
 
 export function serializeCsv(rows: readonly (readonly Cell[])[]) {
@@ -15,12 +17,5 @@ export function serializeCsv(rows: readonly (readonly Cell[])[]) {
 }
 
 export function downloadCsv(filename: string, rows: readonly (readonly Cell[])[]) {
-  const url = URL.createObjectURL(
-    new Blob([serializeCsv(rows)], { type: 'text/csv;charset=utf-8' }),
-  );
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadFile(filename, new Blob([serializeCsv(rows)], { type: 'text/csv;charset=utf-8' }));
 }

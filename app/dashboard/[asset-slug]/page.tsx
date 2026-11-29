@@ -6,7 +6,7 @@ import AdSlot from '@/components/advertising/ad-slot';
 import AssetDiscovery from '@/components/exchangetime/asset-discovery';
 import AssetHistory from '@/components/exchangetime/asset-history';
 import Layout from '@/components/exchangetime/layout';
-import { researchUrl } from '@/components/exchangetime/product-model';
+import { comparisonUrl, researchUrl } from '@/components/exchangetime/product-model';
 import { findSeoAsset, seoAssets, serializeJsonLd, SITE_URL } from '@/lib/seo-assets';
 import { getSeoAssetSnapshot } from '@/lib/server/seo-asset-data';
 
@@ -62,7 +62,10 @@ export default async function AssetPage({params}: Props) {
       {snapshot?.price != null && <p>The latest reported {asset.name} {asset.kind === 'Equity index' ? 'index level' : 'price'} is {quote(snapshot.price)} {asset.kind === 'Equity index' ? 'points' : snapshot.currency ?? ''}.{change == null ? ' A daily comparison is not available.' : ' The reported daily change is ' + changeText + '.'} This describes price movement, not its cause.</p>}
       <dl className="asset-facts"><div><dt>52-week low</dt><dd>{quote(snapshot?.week52Low)}</dd></div><div><dt>52-week high</dt><dd>{quote(snapshot?.week52High)}</dd></div><div><dt>Quote unit</dt><dd>{asset.kind === 'Equity index' ? 'Index points' : snapshot?.currency ?? 'Unavailable'}</dd></div></dl>
       <p className="terminal-note">52-week bounds are shown only when supplied by the provider. Missing values are not estimated. Educational information, not investment advice.</p>
-      <Link className="terminal-button" href={researchUrl(asset.symbol)}>Open research workspace ↗</Link>
+      <div className="flex flex-wrap gap-2">
+        <Link className="terminal-button" href={researchUrl(asset.symbol)}>Open research workspace ↗</Link>
+        <Link className="terminal-button" href={comparisonUrl(asset.symbol)}>Compare prices</Link>
+      </div>
     </section>
     <section className="asset-faq" aria-labelledby="asset-faq-title"><h2 id="asset-faq-title">Questions about {asset.name}</h2>
       {faqs.map(faq => <details key={faq.question}><summary>{faq.question}</summary><p>{faq.answer}</p></details>)}
