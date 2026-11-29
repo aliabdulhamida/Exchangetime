@@ -71,7 +71,9 @@ export default function ComparisonInstrumentField({
           <CommandList>
             <AssetSearchResults
               query={query}
-              selectedSymbol={otherSymbol.trim().toUpperCase()}
+              unavailableReason={({ symbol }) =>
+                symbol === otherSymbol.trim().toUpperCase() ? 'In the other field' : undefined
+              }
               onSelect={({ symbol }) => {
                 onChange(symbol);
                 changeOpen(false);

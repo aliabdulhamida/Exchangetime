@@ -744,6 +744,54 @@
   background: transparent;
   padding-left: 0;
 }
+.watchlist-compare-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+.watchlist-compare-toolbar p { flex-basis: 100%; color: var(--app-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.watchlist-compare-checkbox {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
+  cursor: pointer;
+}
+.watchlist-compare-checkbox input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--app-blue);
+}
+@media (pointer: coarse) {
+  .watchlist-compare-checkbox { flex-basis: 44px; height: 44px; }
+}
+.watchlist-instrument-search { border: 1px solid var(--app-separator); border-radius: 10px; }
+.watchlist-instrument-search [cmdk-input] { font-size: 16px; }
+.watchlist-instrument-search [cmdk-list] { max-height: min(48vh, 300px); }
+.watchlist-add-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.watchlist-add-notice { margin-bottom: 8px; color: var(--app-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.watchlist-list-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 10px 12px 0;
+}
+.watchlist-list-filter button { white-space: nowrap; }
+.watchlist-list-filter button:disabled { opacity: 0.5; pointer-events: none; }
+.watchlist-list-filter input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--app-control-border);
+  border-radius: 10px;
+  background: var(--app-inset);
+  color: var(--app-text);
+  font-size: 16px;
+}
+.watchlist-no-matches { display: grid; justify-items: center; gap: 6px; padding: 12px; color: var(--app-secondary); font-size: 14px; }
+.watchlist-instrument-name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-secondary); font-size: 12px; }
 .radio-player {
   padding: 20px;
   background: var(--app-surface);

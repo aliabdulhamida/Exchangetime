@@ -16,7 +16,7 @@ const groups = {
   }))],
   portfolioBaseCurrency: ['Portfolio currency', z.string().regex(/^[A-Z]{3}$/)],
   portfolioDividendWithholdingPct: ['Dividend withholding', z.string().regex(/^\d+(\.\d+)?$/).refine(value => Number(value) <= 100)],
-  et_watchlists: ['Watchlists', z.array(z.object({id: z.string(), title: z.string(), items: z.array(z.object({ticker: z.string()}))}))],
+  et_watchlists: ['Watchlists', z.array(z.object({id: z.string(), title: z.string(), items: z.array(z.object({ticker: z.string(), name: z.string().optional()}))}))],
   'exchangetime.personal-budget.v6': ['Budget', z.object({
     currency: currencies, fixedCosts: budgetRows, incomeSources: budgetRows, incomeBasis: z.enum(['monthly','annual']),
     fixedCostTotal: amount.optional(), fixedCostMode: z.enum(['total','breakdown']).optional(), reserveCash: amount,

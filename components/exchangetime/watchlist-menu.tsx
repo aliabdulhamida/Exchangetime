@@ -1,15 +1,13 @@
 'use client';
 
-import { Pencil, RotateCw, Trash2 } from 'lucide-react';
+import { Download, GitCompareArrows, Pencil, RotateCw, Search, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { isPriceSymbol } from '@/lib/asset-directory';
+import { Command, CommandInput, CommandList } from '@/components/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { assetKinds, isPriceSymbol, type AssetMatch } from '@/lib/asset-directory';
+import { downloadCsv } from '@/lib/csv-export';
 import { readBackup } from '@/lib/personal-backup';
 import { formatQuote } from '@/lib/research-history';
 import {
@@ -18,14 +16,21 @@ import {
   LEGACY_WATCHLIST_TITLE_STORAGE_KEY,
   WATCHLISTS_STORAGE_KEY,
   WATCHLISTS_UPDATED_EVENT,
+  addWatchlistTicker,
   readWatchlists,
   sanitizeWatchlists,
   sanitizeWatchlistTitle,
+  toggleWatchlistComparison,
+  visibleWatchlistEntries,
+  watchlistCsvRows,
   type WatchlistEntry,
+  type WatchlistQuote,
   type WatchlistRecord,
+  type WatchlistSort,
 } from '@/lib/watchlists';
 
-import { workspaceUrl } from './product-model';
+import AssetSearchResults from './asset-search-results';
+import { comparisonUrl, researchUrl } from './product-model';
 import RecordError from './record-error';
 
 
@@ -246,31 +251,47 @@ export default function WatchlistMenu({
   const [activeWatchlistId, setActiveWatchlistId] = useState(() =>
     loadInitialActiveWatchlistId(loadInitialWatchlists()),
   );
-  const [showAdd, setShowAdd] = useState(false);
+  const [addMode, setAddMode] = useState<'closed' | 'search' | 'ticker'>('closed');
+  const [searchQuery, setSearchQuery] = useState('');
   const [newTicker, setNewTicker] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
+  const [addNotice, setAddNotice] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
-  const [prices, setPrices] = useState<{ [ticker: string]: string }>({});
-  const [changes, setChanges] = useState<{ [ticker: string]: number | null }>({});
+  const [quotes, setQuotes] = useState<Partial<Record<string, WatchlistQuote>>>({});
+  const [quoteNames, setQuoteNames] = useState<Partial<Record<string, string>>>({});
+  const [kinds, setKinds] = useState<Partial<Record<string, AssetMatch['kind']>>>({});
   const [daySeries, setDaySeries] = useState<{ [ticker: string]: number[] }>({});
   const [loading, setLoading] = useState(false);
-  const [sort, setSort] = useState('saved');
+  const [sort, setSort] = useState<WatchlistSort>('saved');
+  const [listFilter, setListFilter] = useState('');
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState('');
   const [storageReady, setStorageReady] = useState(false);
   const storedLists = useRef<string | null>(null);
   const writable = useRef(false);
-  const [removed, setRemoved] = useState<{list: string; ticker: string; index: number} | null>(null);
+  const [removed, setRemoved] = useState<{ list: string; entry: WatchlistEntry; index: number } | null>(null);
+  const [comparison, setComparison] = useState<string[] | null>(null);
   const open = controlledOpen ?? internalOpen;
   const activeWatchlist =
     watchlists.find((watchlistItem) => watchlistItem.id === activeWatchlistId) ?? watchlists[0];
   const watchlist = activeWatchlist?.items ?? EMPTY_WATCHLIST;
   const activeWatchlistTitle = activeWatchlist?.title ?? 'Watchlist';
+  const selected = comparison?.filter((ticker) => watchlist.some((entry) => entry.ticker === ticker)) ?? [];
+  const [first, second] = selected;
+
+  function setPanelOpen(nextOpen: boolean) {
+    if (controlledOpen === undefined) setInternalOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  }
+
+  useEffect(() => {
+    setComparison(null);
+    setListFilter('');
+  }, [activeWatchlistId, open]);
 
   const activeRequest = useRef<AbortController | null>(null);
-  const [observed,setObserved]=useState<Record<string,string>>({});
   const fetchPrices=useCallback(async()=>{
     activeRequest.current?.abort();
     const controller = new AbortController();
@@ -278,10 +299,10 @@ export default function WatchlistMenu({
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     setLoading(true);
     setError(null);
-    const nextPrices:Record<string,string>={};
-    const nextChanges:Record<string,number|null>={};
+    const nextQuotes: Record<string, WatchlistQuote> = {};
     const nextSeries:Record<string,number[]>={};
-    const nextObserved:Record<string,string>={};
+    const nextKinds: Partial<Record<string, AssetMatch['kind']>> = {};
+    const nextNames: Record<string, string> = {};
     const failed: string[] = [];
     await Promise.allSettled(watchlist.map(async stock=>{
       const symbol=encodeURIComponent(stock.ticker);
@@ -291,10 +312,29 @@ export default function WatchlistMenu({
       try {
         if(quoteResult.status!=='fulfilled'||!quoteResult.value.ok) throw new Error('Unavailable');
         const quote=await quoteResult.value.json();
+        const name = [quote.company?.longName, quote.company?.shortName, quote.meta?.longName, quote.meta?.shortName]
+          .find((value): value is string => typeof value === 'string' && value.trim() !== '' && value.trim() !== stock.ticker);
+        if (name) nextNames[stock.ticker] = name.trim();
         if(typeof quote.price!=='number'||!Number.isFinite(quote.price)) throw new Error('Unavailable');
-        nextPrices[stock.ticker]=formatQuote(quote.price, quote.meta?.instrumentType === 'INDEX' ? 'points' : quote.currency);
-        nextChanges[stock.ticker]=typeof quote.previousClose==='number'&&quote.previousClose>0?(quote.price/quote.previousClose-1)*100:null;
-        nextObserved[stock.ticker]=quote.meta?.regularMarketTime?new Date(quote.meta.regularMarketTime*1000).toLocaleString():'Time unavailable';
+        const quoteKind: unknown = quote.company?.quoteType;
+        const kind = typeof quoteKind === 'string' && Object.hasOwn(assetKinds, quoteKind)
+          ? quoteKind
+          : quote.meta?.instrumentType;
+        if (typeof kind === 'string' && Object.hasOwn(assetKinds, kind)) {
+          nextKinds[stock.ticker] = kind as AssetMatch['kind'];
+        }
+        const previousClose = quote.previousClose;
+        const changePercent = typeof previousClose === 'number' && Number.isFinite(previousClose) && previousClose > 0
+          ? (quote.price / previousClose - 1) * 100
+          : null;
+        const marketTime = quote.meta?.regularMarketTime;
+        const observation = typeof marketTime === 'number' && marketTime > 0 ? new Date(marketTime * 1000) : undefined;
+        nextQuotes[stock.ticker] = {
+          price: quote.price,
+          unit: kind === 'INDEX' ? 'points' : typeof quote.currency === 'string' ? quote.currency : undefined,
+          changePercent: Number.isFinite(changePercent) ? changePercent : null,
+          observedAt: observation && Number.isFinite(observation.getTime()) ? observation.toISOString() : undefined,
+        };
       } catch { failed.push(stock.ticker); }
       try {
         if(chartResult.status==='fulfilled'&&chartResult.value.ok) {
@@ -306,10 +346,10 @@ export default function WatchlistMenu({
     window.clearTimeout(timeout);
     if(activeRequest.current !== controller) return;
     activeRequest.current = null;
-    setPrices(previous => ({...previous, ...nextPrices}));
-    setChanges(previous => ({...previous, ...nextChanges}));
+    setQuotes(previous => ({ ...previous, ...nextQuotes }));
+    setKinds(previous => ({ ...previous, ...nextKinds }));
+    setQuoteNames(previous => ({ ...previous, ...nextNames }));
     setDaySeries(nextSeries);
-    setObserved(previous => ({...previous, ...nextObserved}));
     setUnavailable(failed);
     setError(failed.length ? 'Quote refresh unavailable: ' + failed.join(', ') : null);
     setLoading(false);
@@ -348,23 +388,30 @@ export default function WatchlistMenu({
     }
   }, [watchlists, activeWatchlistId]);
 
-  useEffect(() => {
-    if (!storageReady || !writable.current) return;
+  const persistWatchlists = useCallback((next: WatchlistRecord[]) => {
+    if (!writable.current) return false;
     try {
       if (localStorage.getItem(WATCHLISTS_STORAGE_KEY) !== storedLists.current) {
         writable.current = false;
         setStorageError('Watchlists changed in another tab. Reload saved records before continuing.');
-        return;
+        return false;
       }
-      const raw = JSON.stringify(watchlists);
+      const raw = JSON.stringify(next);
+      if (raw === storedLists.current) return true;
       window.localStorage.setItem(WATCHLISTS_STORAGE_KEY, raw);
       storedLists.current = raw;
       window.dispatchEvent(new Event(WATCHLISTS_UPDATED_EVENT));
+      return true;
     } catch {
       writable.current = false;
       setStorageError('Watchlist changes could not be saved. Browser storage may be full or disabled.');
+      return false;
     }
-  }, [watchlists, storageReady]);
+  }, []);
+
+  useEffect(() => {
+    if (storageReady) persistWatchlists(watchlists);
+  }, [watchlists, storageReady, persistWatchlists]);
 
   useEffect(() => {
     if (!storageReady || !writable.current) return;
@@ -388,9 +435,11 @@ export default function WatchlistMenu({
   }, [activeWatchlistTitle, storageReady]);
 
   useEffect(() => {
-    setShowAdd(isPriceSymbol(suggestedTicker));
+    setAddMode(isPriceSymbol(suggestedTicker) ? 'ticker' : 'closed');
     setNewTicker(suggestedTicker);
+    setSearchQuery('');
     setInputError(null);
+    setAddNotice('');
     setEditingTitle(false);
     setTitleDraft(activeWatchlistTitle);
   }, [activeWatchlistId, activeWatchlistTitle, suggestedTicker]);
@@ -412,12 +461,8 @@ export default function WatchlistMenu({
     };
   }, [open, watchlist.length, fetchPrices]);
 
-  const sorted = [...watchlist];
-  if (sort === 'ticker') sorted.sort((left, right) => left.ticker.localeCompare(right.ticker));
-  if (sort === 'change') {
-    const rank = (ticker: string) => unavailable.includes(ticker) ? -Infinity : changes[ticker] ?? -Infinity;
-    sorted.sort((left, right) => rank(right.ticker) - rank(left.ticker));
-  }
+  const changes = Object.fromEntries(watchlist.map(({ ticker }) => [ticker, quotes[ticker]?.changePercent]));
+  const visible = visibleWatchlistEntries(watchlist, { query: listFilter, sort, names: quoteNames, changes, unavailable });
 
   const finishTitleEdit = () => {
     const nextTitle = sanitizeWatchlistTitle(titleDraft);
@@ -458,42 +503,46 @@ export default function WatchlistMenu({
     setActiveWatchlistId(fallbackId);
   };
 
-  const handleAddStock = () => {
-    const normalizedTicker = newTicker.trim().toUpperCase();
+  function addTicker(ticker: string, instrument?: Pick<AssetMatch, 'name' | 'kind'>) {
+    if (!storageReady || !writable.current || !activeWatchlist) return;
+    const normalizedTicker = ticker.trim().toUpperCase();
+    setAddNotice('');
     if (!isPriceSymbol(normalizedTicker)) {
       setInputError('Enter a valid ticker, including any exchange suffix.');
       return;
     }
 
-    if (watchlist.some((entry) => entry.ticker === normalizedTicker)) {
+    const next = addWatchlistTicker(watchlists, activeWatchlist.id, normalizedTicker, instrument?.name);
+    if (!next) {
       setInputError(`${normalizedTicker} is already in your watchlist.`);
       return;
     }
 
-    setWatchlists((currentWatchlists) =>
-      currentWatchlists.map((watchlistItem) =>
-        watchlistItem.id === activeWatchlistId
-          ? { ...watchlistItem, items: [...watchlistItem.items, { ticker: normalizedTicker }] }
-          : watchlistItem,
-      ),
-    );
+    if (!persistWatchlists(next)) return;
+    setWatchlists(next);
+    if (instrument) setKinds((previous) => ({ ...previous, [normalizedTicker]: instrument.kind }));
     setNewTicker('');
     setInputError(null);
-    setShowAdd(false);
-  };
+    setAddNotice(`Added ${normalizedTicker} to ${activeWatchlistTitle}.`);
+    if (addMode === 'ticker') setAddMode('closed');
+  }
+
+  function showSearch() {
+    setComparison(null);
+    setSearchQuery(newTicker);
+    setInputError(null);
+    setAddMode('search');
+  }
 
   return (
-    <DropdownMenu
+    <Popover
+      modal
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (controlledOpen === undefined) {
-          setInternalOpen(nextOpen);
-        }
-        onOpenChange?.(nextOpen);
-      }}
+      onOpenChange={setPanelOpen}
     >
-      <DropdownMenuTrigger asChild>{trigger({ open })}</DropdownMenuTrigger>
-      <DropdownMenuContent
+      <PopoverTrigger asChild>{trigger({ open })}</PopoverTrigger>
+      <PopoverContent
+        aria-label="Watchlist"
         align={align}
         side={side}
         sideOffset={sideOffset}
@@ -501,12 +550,12 @@ export default function WatchlistMenu({
       >
         <div className="overflow-hidden rounded-[inherit]">
           {storageError && <RecordError message={storageError} />}
-          {removed && <div className="watchlist-undo" role="status"><span>{removed.ticker} removed</span>
+          {removed && <div className="watchlist-undo" role="status"><span>{removed.entry.ticker} removed</span>
             <button type="button" disabled={!watchlists.some(list => list.id === removed.list)} onClick={() => {
               setWatchlists(lists => lists.map(list => {
-                if (list.id !== removed.list || list.items.some(item => item.ticker === removed.ticker)) return list;
+                if (list.id !== removed.list || list.items.some(item => item.ticker === removed.entry.ticker)) return list;
                 const items = [...list.items];
-                items.splice(removed.index, 0, {ticker: removed.ticker});
+                items.splice(removed.index, 0, removed.entry);
                 return {...list, items};
               }));
               setRemoved(null);
@@ -562,11 +611,19 @@ export default function WatchlistMenu({
                 <RotateCw className={`h-4 w-4${loading ? ' animate-spin' : ''}`} />
               </button>
             </div>
-            <div className="watchlist-sort"><span>{watchlist.length} {watchlist.length === 1 ? 'symbol' : 'symbols'}</span>
-              {watchlist.length > 1 && <select aria-label="Sort watchlist" value={sort} onChange={event => setSort(event.target.value)}>
-                <option value="saved">Saved order</option><option value="change">Top movers (%)</option><option value="ticker">Ticker A–Z</option>
-              </select>}
-            </div>
+            {addMode !== 'search' && (
+              <div className="watchlist-sort">
+                <span role="status">{listFilter.trim() ? `${visible.length} of ` : ''}{watchlist.length} {watchlist.length === 1 ? 'symbol' : 'symbols'}</span>
+                {watchlist.length > 1 && (
+                  <select aria-label="Sort watchlist" value={sort} onChange={(event) => setSort(event.target.value as WatchlistSort)}>
+                    <option value="saved">Saved order</option>
+                    <option value="change">Biggest gainers first</option>
+                    <option value="losses">Biggest losers first</option>
+                    <option value="ticker">Ticker A–Z</option>
+                  </select>
+                )}
+              </div>
+            )}
             <div className="mt-2 flex items-center gap-1.5">
               <select
                 value={activeWatchlistId}
@@ -600,16 +657,71 @@ export default function WatchlistMenu({
 
           {error && <p className="border-b border-border/60 px-3.5 py-2 text-xs text-red-500">{error}</p>}
 
-          <div className="et-scrollbar max-h-[50vh] overflow-y-auto px-2.5 py-2">
+          {addMode !== 'search' && watchlist.length > 0 && (
+            <div className="watchlist-list-filter">
+              <input
+                aria-label="Filter this watchlist"
+                type="search"
+                placeholder="Filter this list…"
+                value={listFilter}
+                onChange={(event) => setListFilter(event.target.value)}
+              />
+              <button
+                type="button"
+                className="terminal-button"
+                aria-label="Export visible watchlist as CSV"
+                disabled={visible.length === 0}
+                onClick={() => downloadCsv('exchange-time-watchlist.csv', watchlistCsvRows(visible, quotes, quoteNames, unavailable))}
+              >
+                <Download size={15} aria-hidden /> Export CSV
+              </button>
+            </div>
+          )}
+
+          {addMode !== 'search' && (watchlist.length >= 2 || comparison !== null) && (
+            <div className="watchlist-compare-toolbar">
+              <button
+                type="button"
+                className="terminal-button"
+                onClick={() => setComparison((current) => current === null ? [] : null)}
+              >
+                <GitCompareArrows size={15} aria-hidden /> {comparison === null ? 'Compare two' : 'Cancel comparison'}
+              </button>
+              {first && second && (
+                <Link
+                  className="terminal-button primary"
+                  href={comparisonUrl(first, second)}
+                  aria-label={`Compare ${first} and ${second}`}
+                  onClick={() => setPanelOpen(false)}
+                >
+                  Compare selected
+                </Link>
+              )}
+              {comparison !== null && (
+                <p role="status">{second ? `${first} vs ${second}` : first ? `${first} · Choose one more symbol` : 'Choose two symbols'}</p>
+              )}
+            </div>
+          )}
+
+          {addMode !== 'search' && <div className="et-scrollbar max-h-[50vh] overflow-y-auto px-2.5 py-2">
             {watchlist.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border/80 p-5 text-center text-xs text-muted-foreground">
                 Your list is empty. Add a ticker to follow its price.
               </div>
+            ) : visible.length === 0 ? (
+              <div className="watchlist-no-matches">
+                <p>No instruments match this filter.</p>
+                <button type="button" className="terminal-button" onClick={() => setListFilter('')}>Clear filter</button>
+              </div>
             ) : (
               <div className="space-y-2">
-                {sorted.map((stock) => {
-                  const tickerPrice = prices[stock.ticker];
-                  const tickerChange = changes[stock.ticker];
+                {visible.map((stock) => {
+                  const quote = quotes[stock.ticker];
+                  const tickerChange = quote?.changePercent;
+                  const observedAt = quote?.observedAt;
+                  const kind = kinds[stock.ticker];
+                  const instrumentName = quoteNames[stock.ticker] ?? stock.name;
+                  const chosen = selected.includes(stock.ticker);
                   const hasTickerChange = typeof tickerChange === 'number' && Number.isFinite(tickerChange);
 
                   return (
@@ -617,16 +729,33 @@ export default function WatchlistMenu({
                       key={stock.ticker}
                       className="watchlist-row px-2.5 py-2 transition-colors"
                     >
-                      <div className="flex items-center gap-2">
-                        <Link href={workspaceUrl('StockAnalysis')+'&symbol='+encodeURIComponent(stock.ticker)} onClick={()=>{setInternalOpen(false);onOpenChange?.(false);}} className="inline-flex min-w-[58px] items-center rounded-md bg-secondary/50 px-1.5 py-0.5 text-xs font-semibold text-foreground hover:underline">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {comparison !== null && (
+                          <label className="watchlist-compare-checkbox">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${stock.ticker} for comparison`}
+                              checked={chosen}
+                              disabled={!chosen && selected.length === 2}
+                              onChange={() => setComparison((current) =>
+                                current === null ? null : toggleWatchlistComparison(current, stock.ticker),
+                              )}
+                            />
+                          </label>
+                        )}
+                        <Link
+                          href={researchUrl(stock.ticker, kind !== undefined && kind !== 'EQUITY')}
+                          onClick={() => setPanelOpen(false)}
+                          className="inline-flex min-w-[58px] items-center rounded-md bg-secondary/50 px-1.5 py-0.5 text-xs font-semibold text-foreground hover:underline"
+                        >
                           {stock.ticker}
                         </Link>
                         <span className="ml-auto text-right font-mono text-xs text-foreground">
-                          {loading && tickerPrice === undefined ? (
+                          {loading && !quote ? (
                             <span className="text-muted-foreground">…</span>
-                          ) : tickerPrice !== undefined ? (
+                          ) : quote ? (
                             <>
-                              {tickerPrice}
+                              {formatQuote(quote.price, quote.unit)}
                               {hasTickerChange && (
                                 <span
                                   className={
@@ -652,7 +781,8 @@ export default function WatchlistMenu({
                           title={`Delete ${stock.ticker}`}
                           aria-label={`Delete ${stock.ticker}`}
                           onClick={() => {
-                            setRemoved({list: activeWatchlistId, ticker: stock.ticker, index: watchlist.findIndex(item => item.ticker === stock.ticker)});
+                            setRemoved({list: activeWatchlistId, entry: stock, index: watchlist.findIndex(item => item.ticker === stock.ticker)});
+                            setComparison((current) => current?.filter((ticker) => ticker !== stock.ticker) ?? null);
                             setWatchlists((currentWatchlists) =>
                               currentWatchlists.map((watchlistItem) =>
                                 watchlistItem.id === activeWatchlistId
@@ -668,6 +798,7 @@ export default function WatchlistMenu({
                           <Trash2 size={14} />
                         </button>
                       </div>
+                      {instrumentName && <p className="watchlist-instrument-name" title={instrumentName}>{instrumentName}</p>}
                       {daySeries[stock.ticker] ? (
                         <div className="mt-2 rounded-md bg-secondary/30 px-2 py-1">
                           <DaySparkline series={daySeries[stock.ticker]} />
@@ -675,21 +806,68 @@ export default function WatchlistMenu({
                       ) : loading ? (
                         <div className="mt-2 h-6 animate-pulse rounded-md bg-secondary/35" />
                       ) : null}
-                      <p className="mt-2 text-[11px] text-muted-foreground">{unavailable.includes(stock.ticker) && tickerPrice !== undefined ? 'Stale · ' : ''}{observed[stock.ticker]?'Observed '+observed[stock.ticker]:'Observation time unavailable'}</p>
+                      <p className="mt-2 text-[11px] text-muted-foreground">
+                        {quote && unavailable.includes(stock.ticker) ? 'Stale · ' : ''}
+                        {observedAt ? `Observed ${new Date(observedAt).toLocaleString()}` : 'Observation time unavailable'}
+                      </p>
                     </div>
                   );
                 })}
               </div>
             )}
-          </div>
+          </div>}
 
           <div className="border-t border-border/70 bg-card/50 px-3.5 pb-3 pt-2.5">
-            {showAdd ? (
+            {addNotice && <p role="status" className="watchlist-add-notice">{addNotice}</p>}
+            {addMode === 'search' ? (
+              <>
+                <Command shouldFilter={false} className="watchlist-instrument-search">
+                  <CommandInput
+                    autoFocus
+                    aria-label="Search watchlist instruments"
+                    placeholder="Name or ticker…"
+                    value={searchQuery}
+                    onValueChange={(value) => {
+                      setSearchQuery(value);
+                      setInputError(null);
+                      setAddNotice('');
+                    }}
+                  />
+                  <CommandList>
+                    <AssetSearchResults
+                      query={searchQuery}
+                      unavailableReason={({ symbol }) => {
+                        if (storageError || !storageReady) return 'Watchlist unavailable for editing';
+                        return watchlist.some((entry) => entry.ticker === symbol) ? 'Already in this list' : undefined;
+                      }}
+                      onSelect={(instrument) => addTicker(instrument.symbol, instrument)}
+                    />
+                  </CommandList>
+                </Command>
+                {inputError && <p role="alert" className="text-xs text-red-500">{inputError}</p>}
+                <div className="watchlist-add-actions">
+                  <button
+                    type="button"
+                    className="terminal-button"
+                    disabled={!storageReady || !!storageError}
+                    onClick={() => {
+                      const symbol = searchQuery.trim().toUpperCase();
+                      setNewTicker(isPriceSymbol(symbol) ? symbol : '');
+                      setInputError(null);
+                      setAddMode('ticker');
+                    }}
+                  >
+                    Add by ticker
+                  </button>
+                  <button type="button" className="terminal-button" onClick={() => setAddMode('closed')}>Done</button>
+                </div>
+              </>
+            ) : addMode === 'ticker' ? (
               <form
                 className="space-y-2"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  handleAddStock();
+                  addTicker(newTicker);
                 }}
               >
                 <input
@@ -705,19 +883,21 @@ export default function WatchlistMenu({
                   }}
                   autoFocus
                 />
-                {inputError && <p className="text-xs text-red-500">{inputError}</p>}
-                <div className="flex gap-2">
+                {inputError && <p role="alert" className="text-xs text-red-500">{inputError}</p>}
+                <div className="watchlist-add-actions">
                   <button
                     type="submit"
+                    disabled={!storageReady || !!storageError}
                     className="rounded-md border border-border bg-foreground px-2.5 py-1 text-xs font-medium text-background hover:opacity-90"
                   >
                     Add
                   </button>
+                  <button type="button" className="terminal-button" onClick={showSearch} disabled={!storageReady || !!storageError}>Search by name</button>
                   <button
                     type="button"
                     className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:bg-secondary/50"
                     onClick={() => {
-                      setShowAdd(false);
+                      setAddMode('closed');
                       setNewTicker('');
                       setInputError(null);
                     }}
@@ -729,18 +909,16 @@ export default function WatchlistMenu({
             ) : (
               <button
                 type="button"
-                className="w-full rounded-md border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground transition hover:border-foreground/20 hover:text-foreground"
-                onClick={() => {
-                  setInputError(null);
-                  setShowAdd(true);
-                }}
+                className="terminal-button w-full justify-center"
+                onClick={showSearch}
+                disabled={!storageReady || !!storageError}
               >
-                Add stock
+                <Search size={15} aria-hidden /> Add instrument
               </button>
             )}
           </div>
         </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </PopoverContent>
+    </Popover>
   );
 }

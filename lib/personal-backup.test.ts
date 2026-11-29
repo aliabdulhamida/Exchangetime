@@ -12,6 +12,14 @@ function storage(initial: Record<string, string>) {
   };
 }
 const records = { portfolioBaseCurrency: 'EUR', 'et.goals.v1': '[]' };
+it('restores watchlist names alongside entries from older ticker-only lists', () => {
+  const watchlists = JSON.stringify([{ id: 'funds', title: 'Funds', items: [
+    { ticker: 'EUNL.DE', name: 'World ETF' }, { ticker: 'SXR8.DE' },
+  ] }]);
+  const target = storage({});
+  restoreBackup(target, exportBackup(storage({ et_watchlists: watchlists })));
+  expect(target.getItem('et_watchlists')).toBe(watchlists);
+});
 const scenario = {
   symbols: ['EUNL.DE', 'SXR8.DE'],
   weights: [67.125, 32.875],

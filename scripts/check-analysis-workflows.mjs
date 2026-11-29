@@ -99,7 +99,10 @@ try {
             price: prices.at(-1),
             previousClose: 100,
             currency: 'USD',
-            meta: { regularMarketTime: timestamp.at(-1) },
+            meta: {
+              regularMarketTime: timestamp.at(-1),
+              instrumentType: url.searchParams.get('symbol') === 'BBB' ? 'ETF' : 'EQUITY',
+            },
           };
       return request.respond({
         status: 200,
@@ -216,8 +219,11 @@ try {
       await page.waitForFunction(() =>
         document.querySelector('.watchlist-row')?.textContent.includes('%'),
       );
+      await page.select('[aria-label="Sort watchlist"]', 'losses');
+      assert.equal(await page.$eval('.watchlist-row a', (node) => node.textContent), 'BBB');
       await page.select('[aria-label="Sort watchlist"]', 'change');
       assert.equal(await page.$eval('.watchlist-row a', (node) => node.textContent), 'AAA');
+      assert.ok(await page.$('.watchlist-row a[href*="symbol=BBB"][href*="profile=price"]'));
       failed = true;
       await page.click('[aria-label="Reload prices"]');
       await page.waitForFunction(() =>

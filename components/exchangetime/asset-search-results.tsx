@@ -12,11 +12,11 @@ type Result =
 export default function AssetSearchResults({
   query,
   onSelect,
-  selectedSymbol,
+  unavailableReason,
 }: {
   query: string;
   onSelect: (asset: AssetMatch) => void;
-  selectedSymbol?: string;
+  unavailableReason?: (asset: AssetMatch) => string | undefined;
 }) {
   const term = query.trim();
   const [result, setResult] = useState<Result | null>(null);
@@ -77,12 +77,12 @@ export default function AssetSearchResults({
       {current && 'matches' in current && current.matches.length > 0 && (
         <CommandGroup heading="Matching instruments">
           {current.matches.map((asset) => {
-            const selected = asset.symbol === selectedSymbol;
+            const reason = unavailableReason?.(asset);
             return (
               <CommandItem
                 key={asset.symbol}
                 value={asset.symbol}
-                disabled={selected}
+                disabled={Boolean(reason)}
                 onSelect={() => onSelect(asset)}
               >
                 <span className="asset-search-match">
@@ -91,7 +91,7 @@ export default function AssetSearchResults({
                   <small>
                     {assetKinds[asset.kind]}
                     {asset.exchange && ' · ' + asset.exchange}
-                    {selected && ' · In the other field'}
+                    {reason && ' · ' + reason}
                   </small>
                 </span>
               </CommandItem>
