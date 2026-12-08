@@ -8,6 +8,7 @@ export type ExchangeSchedule = {
   close2?: string;
   holidays: Record<string, { closeEarly?: boolean; earlyCloseTime?: string; reason?: string }>;
   weekdays?: number[];
+  unconfirmedSessionDates?: string[];
 };
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -46,7 +47,7 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
   for (let offset = 0; offset < 32; offset++) {
     const day = new Date(start + offset * 86400000);
     const key = day.toISOString().slice(0, 10);
-    if (!years.has(key.slice(0, 4))) {
+    if (!years.has(key.slice(0, 4)) || schedule.unconfirmedSessionDates?.includes(key)) {
       if (!offset) status = 'Schedule only';
       break;
     }
