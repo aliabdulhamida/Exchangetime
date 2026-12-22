@@ -79,7 +79,74 @@ it('does not guess at the unconfirmed Xetra year-end session', () => {
 });
 
 it('leaves other markets in schedule-only mode until their 2027 calendars are verified', () => {
-  expect(exchangeSession(marketHours.JPX, new Date('2027-01-04T01:00:00Z')).status).toBe(
+  expect(exchangeSession(marketHours.JPX, new Date('2028-01-04T01:00:00Z')).status).toBe(
     'Schedule only',
   );
+});
+
+// Year rollover, ordinary cash-equity lunch and short-session boundaries.
+it.each([
+  ["JPX","2026-12-30T06:30:00Z","Closed","Opens 2027-01-04 · 09:00"],
+  ["JPX","2027-01-04T00:00:00Z","Open","Closes 11:30"],
+  ["JPX","2027-01-04T02:30:00Z","Closed","Opens 12:30"],
+  ["JPX","2027-01-04T03:30:00Z","Open","Closes 15:30"],
+  ["JPX","2027-05-04T00:00:00Z","Closed","Opens 2027-05-06 · 09:00"],
+  ["HKEX","2027-01-04T04:30:00Z","Closed","Opens 13:00"],
+  ["HKEX","2027-02-05T04:00:00Z","Closed","Opens 2027-02-10 · 09:30"],
+  ["SGX","2027-01-04T04:00:00Z","Closed","Opens 13:00"],
+  ["TASE","2027-01-08T11:33:00Z","Open","Closes 13:34"],
+  ["TASE","2027-01-08T11:34:00Z","Closed","Opens 2027-01-11 · 10:00"],
+  ["TASE","2027-04-26T11:14:00Z","Closed","Opens 2027-04-29 · 10:00"],
+  ["B3","2027-02-10T12:00:00Z","Schedule only",""],
+] as const)('uses verified %s session at %s', (market, date, status, next) => {
+  expect(exchangeSession(marketHours[market], new Date(date))).toMatchObject({ status, next });
+});
+
+it.each(["JPX","HKEX","TWSE","NSE","Euronext","BorsaItaliana","ISE","OSE","BME","OMX","SIX","WSE","SGX","SET","HOSE","TASE","TSX","BMV","B3","ASX","NZX","CSE","JSE"] as const)('covers all published 2027 dates for %s without assuming 2028', (market) => {
+  const schedule = marketHours[market];
+  const entries = Object.entries(schedule.holidays).filter(([date]) => date.startsWith('2027-'));
+  expect(entries.length).toBeGreaterThan(0);
+  for (const [date, holiday] of entries) {
+    // Derive UTC instant that falls on local noon of the published date.
+    const base = Date.parse(date + 'T12:00:00Z');
+    const formatter = new Intl.DateTimeFormat('en-GB', { timeZone: schedule.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const localHours = Number(formatter.format(new Date(base)).slice(0, 2));
+    let target = base + (12-localHours) * 3600000;
+    // NZX and other date-boundary offsets may need a day correction.
+    let state = exchangeSession(schedule, new Date(target));
+    if (state.date < date) state = exchangeSession(schedule, new Date(target + 86400000));
+    if (state.date > date) state = exchangeSession(schedule, new Date(target - 86400000));
+    expect(state.date).toBe(date);
+    expect(state.holiday).toBe(holiday.reason);
+    if (!holiday.closeEarly) expect(state.status).toBe('Closed');
+  }
+  expect(exchangeSession(schedule, new Date('2028-07-01T12:00:00Z')).status).toBe('Schedule only');
+});
+
+it.each(["MOEX","SSE","SZSE","BSE","KRX","IDX","PSE","DFM","ADX","EGX","NSE_Nigeria","ZSE","GSE","NSE_Kenya","Santiago","BVC","BVL","BVBA"] as const)('does not claim 2027 coverage for %s without a complete calendar', (market) => {
+  expect(exchangeSession(marketHours[market], new Date('2027-07-01T12:00:00Z')).status).toBe('Schedule only');
+});
+
+it.each([
+  ["NSE","2027-10-29"],
+  ["Euronext","2027-12-24"],
+  ["Euronext","2027-12-31"],
+  ["BorsaItaliana","2027-12-24"],
+  ["BorsaItaliana","2027-12-31"],
+  ["ISE","2027-12-24"],
+  ["ISE","2027-12-31"],
+  ["OSE","2027-03-24"],
+  ["BME","2027-12-24"],
+  ["BME","2027-12-31"],
+  ["B3","2027-02-10"],
+  ["NZX","2027-12-24"],
+  ["NZX","2027-12-31"],
+  ["JSE","2027-12-24"],
+  ["JSE","2027-12-31"],
+] as const)('keeps %s on schedule-only mode for pending special date %s', (market, date) => {
+  let instant = Date.parse(date + 'T12:00:00Z');
+  const schedule = marketHours[market];
+  if (exchangeSession(schedule, new Date(instant)).date > date) instant -= 43200000;
+  if (exchangeSession(schedule, new Date(instant)).date < date) instant += 43200000;
+  expect(exchangeSession(schedule, new Date(instant))).toMatchObject({ date, status: 'Schedule only', next: '' });
 });

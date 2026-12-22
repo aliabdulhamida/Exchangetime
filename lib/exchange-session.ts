@@ -8,6 +8,8 @@ export type ExchangeSchedule = {
   close2?: string;
   holidays: Record<string, { closeEarly?: boolean; earlyCloseTime?: string; reason?: string }>;
   weekdays?: number[];
+  weekdayCloseTimes?: Partial<Record<number, string>>;
+  regularSessionOnly?: boolean;
   unconfirmedSessionDates?: string[];
 };
 
@@ -37,7 +39,12 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
     [schedule.open ?? schedule.open1, schedule.close ?? schedule.close1],
     [schedule.open2, schedule.close2],
   ].filter((pair): pair is [string, string] => Boolean(pair[0] && pair[1]));
-  const label = sessions.map((pair) => pair.join('–')).join(' / ');
+  const dayClose = schedule.weekdayCloseTimes?.[new Date(date + 'T00:00:00Z').getUTCDay()];
+  const label = sessions
+    .map(([open, close]) => [open, dayClose && dayClose < close ? dayClose : close])
+    .filter(([open, close]) => open < close)
+    .map((pair) => pair.join('–'))
+    .join(' / ') + (schedule.regularSessionOnly ? ' (regular session)' : '');
   const years = new Set(Object.keys(schedule.holidays).map((key) => key.slice(0, 4)));
   const start = Date.parse(date + 'T00:00:00Z');
   const weekday = schedule.weekdays ?? [1, 2, 3, 4, 5];
@@ -54,10 +61,9 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
     const holiday = schedule.holidays[key];
     if (!weekday.includes(day.getUTCDay()) || (holiday && !holiday.closeEarly)) continue;
     for (const [open, regularClose] of sessions) {
-      const close =
-        holiday?.earlyCloseTime && holiday.earlyCloseTime < regularClose
-          ? holiday.earlyCloseTime
-          : regularClose;
+      const weekdayClose = schedule.weekdayCloseTimes?.[day.getUTCDay()];
+      const closes = [regularClose, weekdayClose, holiday?.earlyCloseTime].filter((time): time is string => Boolean(time));
+      const close = closes.sort()[0];
       if (open >= close) continue;
       if (offset || localTime < open) {
         next = 'Opens ' + (offset ? key + ' · ' : '') + open;
