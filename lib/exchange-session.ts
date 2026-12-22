@@ -9,6 +9,7 @@ export type ExchangeSchedule = {
   holidays: Record<string, { closeEarly?: boolean; earlyCloseTime?: string; reason?: string }>;
   weekdays?: number[];
   weekdayCloseTimes?: Partial<Record<number, string>>;
+  dateSessionOverrides?: Record<string, { open: string; close: string }[]>;
   regularSessionOnly?: boolean;
   unconfirmedSessionDates?: string[];
 };
@@ -39,8 +40,13 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
     [schedule.open ?? schedule.open1, schedule.close ?? schedule.close1],
     [schedule.open2, schedule.close2],
   ].filter((pair): pair is [string, string] => Boolean(pair[0] && pair[1]));
-  const dayClose = schedule.weekdayCloseTimes?.[new Date(date + 'T00:00:00Z').getUTCDay()];
-  const label = sessions
+  const sessionsOn = (key: string): [string, string][] =>
+    schedule.dateSessionOverrides?.[key]?.map(({ open, close }): [string, string] => [open, close]) ??
+    sessions;
+  const dayClose = schedule.dateSessionOverrides?.[date]
+    ? undefined
+    : schedule.weekdayCloseTimes?.[new Date(date + 'T00:00:00Z').getUTCDay()];
+  const label = sessionsOn(date)
     .map(([open, close]) => [open, dayClose && dayClose < close ? dayClose : close])
     .filter(([open, close]) => open < close)
     .map((pair) => pair.join('–'))
@@ -60,8 +66,10 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
     }
     const holiday = schedule.holidays[key];
     if (!weekday.includes(day.getUTCDay()) || (holiday && !holiday.closeEarly)) continue;
-    for (const [open, regularClose] of sessions) {
-      const weekdayClose = schedule.weekdayCloseTimes?.[day.getUTCDay()];
+    for (const [open, regularClose] of sessionsOn(key)) {
+      const weekdayClose = schedule.dateSessionOverrides?.[key]
+        ? undefined
+        : schedule.weekdayCloseTimes?.[day.getUTCDay()];
       const closes = [regularClose, weekdayClose, holiday?.earlyCloseTime].filter((time): time is string => Boolean(time));
       const close = closes.sort()[0];
       if (open >= close) continue;

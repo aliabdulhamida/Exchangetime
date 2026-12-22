@@ -97,7 +97,6 @@ it.each([
   ["TASE","2027-01-08T11:33:00Z","Open","Closes 13:34"],
   ["TASE","2027-01-08T11:34:00Z","Closed","Opens 2027-01-11 · 10:00"],
   ["TASE","2027-04-26T11:14:00Z","Closed","Opens 2027-04-29 · 10:00"],
-  ["B3","2027-02-10T12:00:00Z","Schedule only",""],
 ] as const)('uses verified %s session at %s', (market, date, status, next) => {
   expect(exchangeSession(marketHours[market], new Date(date))).toMatchObject({ status, next });
 });
@@ -138,7 +137,6 @@ it.each([
   ["OSE","2027-03-24"],
   ["BME","2027-12-24"],
   ["BME","2027-12-31"],
-  ["B3","2027-02-10"],
   ["NZX","2027-12-24"],
   ["NZX","2027-12-31"],
   ["JSE","2027-12-24"],
@@ -149,4 +147,34 @@ it.each([
   if (exchangeSession(schedule, new Date(instant)).date > date) instant -= 43200000;
   if (exchangeSession(schedule, new Date(instant)).date < date) instant += 43200000;
   expect(exchangeSession(schedule, new Date(instant))).toMatchObject({ date, status: 'Schedule only', next: '' });
+});
+
+it.each([
+  ['2027-02-09T15:00:00Z', 'Closed', 'Opens 2027-02-10 · 13:00'],
+  ['2027-02-10T15:59:59Z', 'Closed', 'Opens 13:00'],
+  ['2027-02-10T16:00:00Z', 'Open', 'Closes 17:55'],
+  ['2027-02-10T20:54:59Z', 'Open', 'Closes 17:55'],
+  ['2027-02-10T20:55:00Z', 'Closed', 'Opens 2027-02-11 · 10:00'],
+] as const)('uses the B3 Ash Wednesday override at %s', (date, status, next) => {
+  expect(exchangeSession(marketHours.B3, new Date(date))).toMatchObject({ status, next });
+});
+
+it('displays the B3 Ash Wednesday hours only on the date of the override', () => {
+  expect(exchangeSession(marketHours.B3, new Date('2027-02-10T16:00:00Z')).hours).toBe(
+    '13:00–17:55',
+  );
+  expect(exchangeSession(marketHours.B3, new Date('2027-02-11T16:00:00Z')).hours).toBe(
+    '10:00–17:00',
+  );
+});
+
+it('does not imply calendar coverage based on a date override alone', () => {
+  const schedule = {
+    ...marketHours.B3,
+    dateSessionOverrides: { '2028-02-09': [{ open: '13:00', close: '17:55' }] },
+  };
+  expect(exchangeSession(schedule, new Date('2028-02-09T16:00:00Z'))).toMatchObject({
+    status: 'Schedule only',
+    next: '',
+  });
 });
