@@ -43,12 +43,21 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
   const sessionsOn = (key: string): [string, string][] =>
     schedule.dateSessionOverrides?.[key]?.map(({ open, close }): [string, string] => [open, close]) ??
     sessions;
-  const dayClose = schedule.dateSessionOverrides?.[date]
-    ? undefined
-    : schedule.weekdayCloseTimes?.[new Date(date + 'T00:00:00Z').getUTCDay()];
-  const label = sessionsOn(date)
-    .map(([open, close]) => [open, dayClose && dayClose < close ? dayClose : close])
-    .filter(([open, close]) => open < close)
+  const effectiveSessionsOn = (key: string): [string, string][] => {
+    const weekdayClose = schedule.dateSessionOverrides?.[key]
+      ? undefined
+      : schedule.weekdayCloseTimes?.[new Date(key + 'T00:00:00Z').getUTCDay()];
+    const earlyClose = schedule.holidays[key]?.earlyCloseTime;
+    return sessionsOn(key)
+      .map(([open, regularClose]): [string, string] => {
+        const closes = [regularClose, weekdayClose, earlyClose].filter(
+          (time): time is string => Boolean(time),
+        );
+        return [open, closes.sort()[0]];
+      })
+      .filter(([open, close]) => open < close);
+  };
+  const label = effectiveSessionsOn(date)
     .map((pair) => pair.join('–'))
     .join(' / ') + (schedule.regularSessionOnly ? ' (regular session)' : '');
   const years = new Set(Object.keys(schedule.holidays).map((key) => key.slice(0, 4)));
@@ -66,13 +75,7 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
     }
     const holiday = schedule.holidays[key];
     if (!weekday.includes(day.getUTCDay()) || (holiday && !holiday.closeEarly)) continue;
-    for (const [open, regularClose] of sessionsOn(key)) {
-      const weekdayClose = schedule.dateSessionOverrides?.[key]
-        ? undefined
-        : schedule.weekdayCloseTimes?.[day.getUTCDay()];
-      const closes = [regularClose, weekdayClose, holiday?.earlyCloseTime].filter((time): time is string => Boolean(time));
-      const close = closes.sort()[0];
-      if (open >= close) continue;
+    for (const [open, close] of effectiveSessionsOn(key)) {
       if (offset || localTime < open) {
         next = 'Opens ' + (offset ? key + ' · ' : '') + open;
         break;

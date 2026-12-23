@@ -178,3 +178,34 @@ it('does not imply calendar coverage based on a date override alone', () => {
     next: '',
   });
 });
+
+it('shows the same NYSE Christmas Eve hours in the label and countdown', () => {
+  expect(exchangeSession(marketHours.NYSE, new Date('2026-12-24T17:59:00Z'))).toMatchObject({
+    status: 'Open', next: 'Closes 13:00', hours: '09:30–13:00',
+  });
+  expect(exchangeSession(marketHours.NYSE, new Date('2026-12-24T18:00:00Z'))).toMatchObject({
+    status: 'Closed', hours: '09:30–13:00',
+  });
+  expect(exchangeSession(marketHours.NYSE, new Date('2026-12-23T17:59:00Z')).hours).toBe('09:30–16:00');
+});
+
+it('removes the HKEX afternoon segment from the Christmas Eve hours label', () => {
+  expect(exchangeSession(marketHours.HKEX, new Date('2026-12-24T03:59:00Z'))).toMatchObject({
+    status: 'Open', next: 'Closes 12:00', hours: '09:30–12:00 (regular session)',
+  });
+  expect(exchangeSession(marketHours.HKEX, new Date('2026-12-24T04:00:00Z'))).toMatchObject({
+    status: 'Closed', hours: '09:30–12:00 (regular session)',
+  });
+});
+
+it('closes IDX on Christmas Eve according to the exchange calendar', () => {
+  expect(exchangeSession(marketHours.IDX, new Date('2026-12-24T04:00:00Z'))).toMatchObject({
+    status: 'Closed', next: 'Opens 2026-12-28 · 09:00',
+  });
+});
+
+it('closes BYMA for the whole New Year’s Eve session', () => {
+  expect(exchangeSession(marketHours.BVBA, new Date('2026-12-31T15:00:00Z'))).toMatchObject({
+    status: 'Closed', next: '',
+  });
+});
