@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 import AssetDiscovery from '@/components/exchangetime/asset-discovery';
 import Dashboard from '@/components/exchangetime/dashboard';
 import { workspaces } from '@/components/exchangetime/product-model';
@@ -16,5 +18,5 @@ export default async function DashboardPage({
 }: {
   searchParams: Promise<{ view?: string }>;
 }) {
-  return <Dashboard view={(await searchParams).view}><AssetDiscovery /></Dashboard>;
+  return <Dashboard view={(await searchParams).view}><AssetDiscovery /><div className="public-exchange-guide-link"><Link href="/exchange-hours">World stock market opening hours &amp; holiday calendar ↗</Link></div></Dashboard>;
 }

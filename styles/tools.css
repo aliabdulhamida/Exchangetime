@@ -999,3 +999,42 @@
   }
 }
 
+
+/* Public exchange-hours guide: crawlable schedule table with date-specific controls. */
+.public-exchange-hero { padding: clamp(20px, 4vw, 36px); border: 1px solid var(--app-separator); border-radius: 20px; background: var(--app-inset); margin-bottom: 30px; }
+.public-exchange-hero h1 { margin-block: 8px 12px; line-height: 1.12; }
+.public-exchange-hero > p:not(.terminal-note) { font-size: 15px; line-height: 1.7; max-width: 70ch; color: var(--app-secondary); }
+.public-exchange-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-block: 24px; }
+.public-exchange-metrics div { display: flex; flex-direction: column; border-top: 1px solid var(--app-separator); padding-top: 12px; gap: 5px; }
+.public-exchange-metrics strong { font-size: clamp(24px, 4vw, 36px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.public-exchange-metrics span { color: var(--app-secondary); font-size: 12px; }
+.public-exchange-toolbar { display: grid; gap: 14px; margin-bottom: 12px; }
+.public-exchange-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.public-exchange-controls label { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--app-secondary); }
+.public-exchange-controls :is(input, select) { width: 100%; min-width: 0; }
+.public-exchange-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--app-separator); border-radius: 12px; }
+.public-exchange-table { width: 100%; border-collapse: collapse; min-width: 710px; font-size: 13px; }
+.public-exchange-table :is(th, td) { text-align: left; vertical-align: top; padding: 14px 12px; border-bottom: 1px solid var(--app-separator); }
+.public-exchange-table thead th { font-size: 12px; font-weight: 550; background: var(--app-inset); color: var(--app-secondary); }
+.public-exchange-table tbody th { font-weight: 500; width: 24%; }
+.public-exchange-table tbody td { width: 25%; }
+.public-exchange-table tbody td:nth-child(3) { width: 19%; }
+.public-exchange-table :is(th, td) > span { display: block; color: var(--app-secondary); font-size: 12px; line-height: 1.55; margin-top: 4px; overflow-wrap: anywhere; }
+.public-exchange-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.public-exchange-time, .public-exchange-status { font-variant-numeric: tabular-nums; font-weight: 550; }
+.public-exchange-status[data-status="Scheduled"] { color: var(--finance-positive); }
+.public-exchange-table .public-exchange-coverage { font-weight: 550; color: inherit; margin-top: 0; }
+.public-exchange-source, .public-exchange-guide-link a { text-decoration: underline; text-underline-offset: 3px; }
+.public-exchange-table .public-exchange-source { display: block; margin-top: 5px; font-size: 12px; color: var(--app-secondary); }
+.public-exchange-holidays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.public-exchange-holidays details { border: 1px solid var(--app-separator); padding: 12px; border-radius: 10px; font-size: 13px; }
+.public-exchange-holidays summary { cursor: pointer; }
+.public-exchange-holidays summary span { display: block; margin: 4px 0 0 17px; color: var(--app-secondary); }
+.public-exchange-holidays ul { padding-block: 8px; }
+.public-exchange-holidays li { display: grid; grid-template-columns: 90px 1fr; gap: 8px; padding: 5px 0; line-height: 1.5; }
+.public-exchange-holidays p { margin-top: 8px; color: var(--app-secondary); overflow-wrap: anywhere; }
+.public-exchange-guide-link { margin: 18px 0; font-size: 13px; }
+@media (max-width: 760px) {
+  .public-exchange-controls, .public-exchange-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .public-exchange-holidays { grid-template-columns: minmax(0, 1fr); }
+}
