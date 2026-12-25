@@ -149,7 +149,9 @@ export default function ExchangeTimes() {
         <summary>Schedule details</summary>
         <p>
           Exchange-local clocks and regular sessions use the bundled holiday calendar, not a live
-          trading-status feed. Unplanned closures are not included.
+          trading-status feed. Unplanned closures are not included. Regular-session labels exclude
+          auctions and trade-at-last sessions. Dates with incomplete holiday coverage display
+          Schedule only unless the exchange has confirmed that specific day.
         </p>
       </details>
       <Dialog open={infoOpen} onOpenChange={setInfoOpen}>
@@ -249,11 +251,15 @@ export default function ExchangeTimes() {
                 const entries = Object.entries(holidaysObj).sort(([a], [b]) => a.localeCompare(b));
                 if (!entries.length) return null;
                 const years = Array.from(new Set(entries.map(([d]) => d.slice(0, 4))));
+                const partialYears = new Set<string>(mh?.partialCalendarYears ?? []);
+                const calendarYears = years.map((year) =>
+                  partialYears.has(year) ? `${year} (partial)` : year,
+                );
                 return (
                   <div className="mt-3">
                     <div className="mb-1 flex items-baseline gap-2">
                       <h3 className="text-sm font-semibold">Holidays</h3>
-                      <span className="text-xs text-muted-foreground">{years.join(', ')}</span>
+                      <span className="text-xs text-muted-foreground">{calendarYears.join(', ')}</span>
                     </div>
                     <ul className="max-h-48 overflow-auto pr-1 divide-y divide-border rounded-md border">
                       {entries.map(([date, info]) => {

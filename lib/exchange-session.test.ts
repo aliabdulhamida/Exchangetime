@@ -101,7 +101,7 @@ it.each([
   expect(exchangeSession(marketHours[market], new Date(date))).toMatchObject({ status, next });
 });
 
-it.each(["JPX","HKEX","TWSE","NSE","Euronext","BorsaItaliana","ISE","OSE","BME","OMX","SIX","WSE","SGX","SET","HOSE","TASE","TSX","BMV","B3","ASX","NZX","CSE","JSE"] as const)('covers all published 2027 dates for %s without assuming 2028', (market) => {
+it.each(["JPX","HKEX","SSE","SZSE","TWSE","NSE","BSE","Euronext","BorsaItaliana","ISE","OSE","BME","OMX","SIX","WSE","SGX","SET","HOSE","TASE","TSX","BMV","B3","ASX","NZX","CSE","JSE"] as const)('covers all published 2027 dates for %s without assuming 2028', (market) => {
   const schedule = marketHours[market];
   const entries = Object.entries(schedule.holidays).filter(([date]) => date.startsWith('2027-'));
   expect(entries.length).toBeGreaterThan(0);
@@ -122,12 +122,13 @@ it.each(["JPX","HKEX","TWSE","NSE","Euronext","BorsaItaliana","ISE","OSE","BME",
   expect(exchangeSession(schedule, new Date('2028-07-01T12:00:00Z')).status).toBe('Schedule only');
 });
 
-it.each(["MOEX","SSE","SZSE","BSE","KRX","IDX","PSE","DFM","ADX","EGX","NSE_Nigeria","ZSE","GSE","NSE_Kenya","Santiago","BVC","BVL","BVBA"] as const)('does not claim 2027 coverage for %s without a complete calendar', (market) => {
+it.each(["MOEX","KRX","IDX","PSE","DFM","ADX","EGX","NSE_Nigeria","ZSE","GSE","NSE_Kenya","Santiago","BVC","BVL","BVBA"] as const)('does not claim 2027 coverage for %s without a complete calendar', (market) => {
   expect(exchangeSession(marketHours[market], new Date('2027-07-01T12:00:00Z')).status).toBe('Schedule only');
 });
 
 it.each([
   ["NSE","2027-10-29"],
+  ["BSE","2027-10-29"],
   ["Euronext","2027-12-24"],
   ["Euronext","2027-12-31"],
   ["BorsaItaliana","2027-12-24"],
@@ -208,4 +209,72 @@ it('closes BYMA for the whole New Year’s Eve session', () => {
   expect(exchangeSession(marketHours.BVBA, new Date('2026-12-31T15:00:00Z'))).toMatchObject({
     status: 'Closed', next: '',
   });
+});
+
+
+// The clock represents continuous cash-equity sessions, not auctions or trade-at-last.
+it.each(['SSE', 'SZSE'] as const)('uses the verified %s lunch and closing auction boundaries', (market) => {
+  const schedule = marketHours[market];
+  expect(exchangeSession(schedule, new Date('2027-01-04T01:30:00Z'))).toMatchObject({
+    status: 'Open', next: 'Closes 11:30', hours: '09:30–11:30 / 13:00–14:57 (regular session)',
+  });
+  expect(exchangeSession(schedule, new Date('2027-01-04T03:29:59Z')).status).toBe('Open');
+  expect(exchangeSession(schedule, new Date('2027-01-04T03:30:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 13:00' });
+  expect(exchangeSession(schedule, new Date('2027-01-04T04:59:59Z')).status).toBe('Closed');
+  expect(exchangeSession(schedule, new Date('2027-01-04T05:00:00Z'))).toMatchObject({ status: 'Open', next: 'Closes 14:57' });
+  expect(exchangeSession(schedule, new Date('2027-01-04T06:56:59Z')).status).toBe('Open');
+  expect(exchangeSession(schedule, new Date('2027-01-04T06:57:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-01-05 · 09:30' });
+});
+
+it.each(['SSE', 'SZSE'] as const)('uses %s official 2027 closures and reopening', (market) => {
+  const schedule = marketHours[market];
+  expect(exchangeSession(schedule, new Date('2027-01-01T04:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-01-04 · 09:30' });
+  expect(exchangeSession(schedule, new Date('2027-02-05T04:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-02-15 · 09:30' });
+  expect(exchangeSession(schedule, new Date('2027-09-15T04:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-09-16 · 09:30' });
+  expect(exchangeSession(schedule, new Date('2027-10-07T04:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-10-08 · 09:30' });
+  expect(exchangeSession(schedule, new Date('2027-02-15T01:30:00Z')).status).toBe('Open');
+});
+
+it('uses the PSE lunch and regular close, excluding closing phases', () => {
+  const schedule = marketHours.PSE;
+  expect(exchangeSession(schedule, new Date('2026-12-28T01:30:00Z'))).toMatchObject({
+    status: 'Open', next: 'Closes 12:00', hours: '09:30–12:00 / 13:00–14:45 (regular session)',
+  });
+  expect(exchangeSession(schedule, new Date('2026-12-28T03:59:59Z')).status).toBe('Open');
+  expect(exchangeSession(schedule, new Date('2026-12-28T04:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 13:00' });
+  expect(exchangeSession(schedule, new Date('2026-12-28T05:00:00Z'))).toMatchObject({ status: 'Open', next: 'Closes 14:45' });
+  expect(exchangeSession(schedule, new Date('2026-12-28T06:44:59Z')).status).toBe('Open');
+  expect(exchangeSession(schedule, new Date('2026-12-28T06:45:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2026-12-29 · 09:30' });
+});
+
+it.each(['DFM', 'ADX'] as const)('uses %s regular continuous session and confirmed reopening', (market) => {
+  const schedule = marketHours[market];
+  expect(exchangeSession(schedule, new Date('2026-12-28T10:00:00Z'))).toMatchObject({
+    status: 'Open', next: 'Closes 14:45', hours: '10:00–14:45 (regular session)',
+  });
+  expect(exchangeSession(schedule, new Date('2026-12-28T10:44:59Z')).status).toBe('Open');
+  expect(exchangeSession(schedule, new Date('2026-12-28T10:45:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2026-12-29 · 10:00' });
+  expect(exchangeSession(schedule, new Date('2027-01-01T07:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-01-04 · 10:00' });
+  expect(exchangeSession(schedule, new Date('2027-01-04T06:00:00Z'))).toMatchObject({ status: 'Open', next: 'Closes 14:45' });
+  expect(exchangeSession(schedule, new Date('2027-01-05T07:00:00Z'))).toMatchObject({ status: 'Schedule only', next: '' });
+});
+
+it('shows only the confirmed PSE New Year closure and does not assume the rest of 2027', () => {
+  expect(exchangeSession(marketHours.PSE, new Date('2027-01-01T04:00:00Z'))).toMatchObject({ status: 'Closed', holiday: "New Year's Day", next: '' });
+  expect(exchangeSession(marketHours.PSE, new Date('2027-01-04T02:00:00Z'))).toMatchObject({ status: 'Schedule only', next: '' });
+});
+
+it('honours the KRX first trading day even though the full 2027 calendar is unknown', () => {
+  const schedule = marketHours.KRX;
+  expect(exchangeSession(schedule, new Date('2026-12-31T02:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-01-04 · 10:00' });
+  expect(exchangeSession(schedule, new Date('2027-01-01T02:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-01-04 · 10:00' });
+  expect(exchangeSession(schedule, new Date('2027-01-04T00:59:59Z'))).toMatchObject({ status: 'Closed', next: 'Opens 10:00', hours: '10:00–15:30' });
+  expect(exchangeSession(schedule, new Date('2027-01-04T01:00:00Z'))).toMatchObject({ status: 'Open', next: 'Closes 15:30' });
+  expect(exchangeSession(schedule, new Date('2027-01-04T06:30:00Z'))).toMatchObject({ status: 'Closed', next: '' });
+  expect(exchangeSession(schedule, new Date('2027-01-05T01:00:00Z'))).toMatchObject({ status: 'Schedule only', next: '', hours: '09:00–15:30' });
+});
+
+it('uses the BSE 2027 equity schedule without guessing the Muhurat session', () => {
+  expect(exchangeSession(marketHours.BSE, new Date('2027-01-26T06:00:00Z'))).toMatchObject({ status: 'Closed', next: 'Opens 2027-01-27 · 09:15' });
+  expect(exchangeSession(marketHours.BSE, new Date('2027-10-29T06:00:00Z'))).toMatchObject({ status: 'Schedule only', next: '' });
 });

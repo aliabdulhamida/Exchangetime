@@ -12,6 +12,8 @@ export type ExchangeSchedule = {
   dateSessionOverrides?: Record<string, { open: string; close: string }[]>;
   regularSessionOnly?: boolean;
   unconfirmedSessionDates?: string[];
+  // Only listed holidays, explicit sessions and regular weekends are verified for these years.
+  partialCalendarYears?: string[];
 };
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -60,7 +62,12 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
   const label = effectiveSessionsOn(date)
     .map((pair) => pair.join('–'))
     .join(' / ') + (schedule.regularSessionOnly ? ' (regular session)' : '');
-  const years = new Set(Object.keys(schedule.holidays).map((key) => key.slice(0, 4)));
+  const partialYears = new Set(schedule.partialCalendarYears);
+  const years = new Set(
+    Object.keys(schedule.holidays)
+      .map((key) => key.slice(0, 4))
+      .filter((year) => !partialYears.has(year)),
+  );
   const start = Date.parse(date + 'T00:00:00Z');
   const weekday = schedule.weekdays ?? [1, 2, 3, 4, 5];
   let status = 'Closed';
@@ -69,12 +76,17 @@ export function exchangeSession(schedule: ExchangeSchedule, now: Date) {
   for (let offset = 0; offset < 32; offset++) {
     const day = new Date(start + offset * 86400000);
     const key = day.toISOString().slice(0, 10);
-    if (!years.has(key.slice(0, 4)) || schedule.unconfirmedSessionDates?.includes(key)) {
+    const year = key.slice(0, 4);
+    const holiday = schedule.holidays[key];
+    const isTradingWeekday = weekday.includes(day.getUTCDay());
+    const knownPartialDay =
+      partialYears.has(year) &&
+      (Boolean(holiday) || Boolean(schedule.dateSessionOverrides?.[key]) || !isTradingWeekday);
+    if ((!years.has(year) && !knownPartialDay) || schedule.unconfirmedSessionDates?.includes(key)) {
       if (!offset) status = 'Schedule only';
       break;
     }
-    const holiday = schedule.holidays[key];
-    if (!weekday.includes(day.getUTCDay()) || (holiday && !holiday.closeEarly)) continue;
+    if (!isTradingWeekday || (holiday && !holiday.closeEarly)) continue;
     for (const [open, close] of effectiveSessionsOn(key)) {
       if (offset || localTime < open) {
         next = 'Opens ' + (offset ? key + ' · ' : '') + open;
